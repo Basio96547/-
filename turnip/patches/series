@@ -3,3 +3,4 @@
 0003-ir3-unroll-known-loops-of-up-to-64-iterations-on-A8X.patch
 0004-tu-kgsl-allocate-cached-coherent-memory-by-default-o.patch
 0005-freedreno-also-match-the-Adreno-830-KGSL-rev-0-chip-.patch
+0006-ir3-tu-survive-compute-shaders-that-ask-for-more-tha.patch
