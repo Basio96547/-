@@ -18,6 +18,7 @@
 #endif
 
 #include "bench.h"
+#include "capture.h"
 #include "alu.comp.h"
 #include "compile.comp.h"
 #include "unrolled.comp.h"
@@ -391,8 +392,8 @@ static int setup(ctx *c, PFN_vkGetInstanceProcAddr gipa, float scale) {
 #define LOAD_I(n) n = (PFN_##n)gipa(c->instance, #n);
    INSTANCE_FUNCS(LOAD_I)
    uint32_t n = 1;
-   vkEnumeratePhysicalDevices(c->instance, &n, &c->phys);
-   if (n == 0) { say("الدرايفر لا يتعرف على كرت الشاشة"); return -1; }
+   VkResult found = vkEnumeratePhysicalDevices(c->instance, &n, &c->phys);
+   if (found < 0 || n == 0 || !c->phys) { say("الدرايفر لا يتعرف على كرت الشاشة"); return -1; }
 
    VkPhysicalDeviceSubgroupProperties sg = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES };
    VkPhysicalDeviceDriverProperties drv = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES, .pNext = &sg };
@@ -1005,6 +1006,54 @@ static void list_missing(const char *title, const VkExtensionProperties *a, uint
    say("%s (%u):", title, n);
    for (uint32_t i = 0; i < na; i++)
       if (!has_ext(b, nb, a[i].extensionName)) say("  %s", a[i].extensionName);
+}
+
+void bench_capture(const bench_driver *drivers, int count, const char *dir, float scale, bench_emit emit,
+                   void *user) {
+   g_emit = emit;
+   g_user = user;
+   static const struct { int test; const char *name; } tests[] = {
+      { T_PASSES, "passes" }, { T_FRAG_LOOP, "loop" }, { T_TEX, "texture" }, { T_GEOM, "geometry" } };
+   unsigned long long chip = 0x44050001; /* report_chip_id() shows the real one */
+   report_chip_id();
+   for (int i = 0; i < count && i < 2; i++) {
+      say("== التقاط: %s", drivers[i].name);
+      PFN_vkGetInstanceProcAddr gipa = load_driver(&drivers[i]);
+      if (!gipa) continue;
+      set_driver_env(drivers[i].env, 1);
+      ctx c;
+      memset(&c, 0, sizeof(c));
+      if (!setup(&c, gipa, scale)) {
+         char report[1024];
+         int slots = capture_hook(report, sizeof(report));
+         say("  اعتراض ioctl: %d (%s )", slots, report);
+         for (int t = 0; t < (int)(sizeof(tests) / sizeof(tests[0])); t++) {
+            char path[512];
+            snprintf(path, sizeof(path), "%s/%s-%s.rd", dir, i ? "turnip" : "qcom", tests[t].name);
+            int err = 0;
+            say("  … %s", tests[t].name); /* stays in the log if it crashes here */
+            for (int w = 0; !err && w < 6; w++) { /* let the driver settle on its render mode */
+               err = begin(&c);
+               if (!err) {
+                  record_test(&c, tests[t].test);
+                  err = submit(&c, NULL);
+               }
+            }
+            if (err || capture_start(path, chip)) {
+               say("  %s: تعذّر", tests[t].name);
+               continue;
+            }
+            if (!begin(&c)) {
+               record_test(&c, tests[t].test);
+               submit(&c, NULL);
+            }
+            capture_stop(report, sizeof(report));
+            say("  %s: %s", tests[t].name, report);
+         }
+      }
+      teardown(&c);
+      set_driver_env(drivers[i].env, 0);
+   }
 }
 
 void bench_inspect(const bench_driver *drivers, int count, float scale, bench_emit emit, void *user) {

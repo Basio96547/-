@@ -1,5 +1,8 @@
 package com.turnipbench;
 
+import java.util.zip.ZipOutputStream;
+import android.provider.MediaStore;
+import android.content.ContentValues;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -43,6 +46,8 @@ public class MainActivity extends Activity {
     private native void run(String[] names, String[] paths, String[] envs, int rounds, int pauseSeconds);
 
     private native void inspect(String[] names, String[] paths);
+    private native void capture(String[] names, String[] paths, String dir);
+    private Button record;
 
     /** Settings tried on the bundled driver: label and environment variable. */
     private static final String[][] VARIANTS = {
@@ -60,10 +65,13 @@ public class MainActivity extends Activity {
         root.setFitsSystemWindows(true);
         root.setPadding(32, 32, 32, 32);
         start = button(root, "ابدأ الفحص", new View.OnClickListener() {
-            public void onClick(View v) { startBench(false); }
+            public void onClick(View v) { startBench(false, false); }
         });
         look = button(root, "افحص داخل الدرايفر (ثوانٍ)", new View.OnClickListener() {
-            public void onClick(View v) { startBench(true); }
+            public void onClick(View v) { startBench(true, false); }
+        });
+        record = button(root, "التقط أوامر Qualcomm (ثوانٍ)", new View.OnClickListener() {
+            public void onClick(View v) { startBench(true, true); }
         });
         add = button(root, "أضف درايفر للمقارنة (zip)", new View.OnClickListener() {
             public void onClick(View v) {
@@ -214,12 +222,13 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void startBench(final boolean quick) {
+    private void startBench(final boolean quick, final boolean recording) {
         if (running) return;
         running = true;
         start.setEnabled(false);
         add.setEnabled(false);
         look.setEnabled(false);
+        record.setEnabled(false);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         logFile().delete();
         out.setText("");
@@ -258,7 +267,8 @@ public class MainActivity extends Activity {
                         + " | " + Build.DISPLAY);
                 String[] n = names.toArray(new String[0]);
                 String[] p = paths.toArray(new String[0]);
-                if (quick) MainActivity.this.inspect(n, p);
+                if (recording) saveCapture(n, p);
+                else if (quick) MainActivity.this.inspect(n, p);
                 else MainActivity.this.run(n, p, envs.toArray(new String[0]), ROUNDS, PAUSE_SECONDS);
                 onLine("انتهى الفحص");
                 runOnUiThread(new Runnable() {
@@ -267,11 +277,43 @@ public class MainActivity extends Activity {
                         start.setEnabled(true);
                         add.setEnabled(true);
                         look.setEnabled(true);
+                        record.setEnabled(true);
                         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                     }
                 });
             }
         }.start();
+    }
+
+    /** Records the command streams and saves them as one zip in Downloads. */
+    private void saveCapture(String[] names, String[] paths) {
+        File dir = new File(getFilesDir(), "capture");
+        try {
+            remove(dir);
+            if (!dir.mkdirs()) throw new IOException("mkdir");
+            capture(names, paths, dir.getAbsolutePath());
+            String name = "turnip-capture-" + (System.currentTimeMillis() / 1000) + ".zip";
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+            v.put(MediaStore.MediaColumns.MIME_TYPE, "application/zip");
+            /* MediaStore.Downloads (API 29) is missing from the SDK we compile against */
+            Uri uri0 = Uri.parse("content://media/external/downloads");
+            Uri uri = getContentResolver().insert(uri0, v);
+            if (uri == null) throw new IOException("MediaStore");
+            ZipOutputStream zip = new ZipOutputStream(getContentResolver().openOutputStream(uri));
+            try {
+                File[] files = dir.listFiles();
+                for (File f : files == null ? new File[0] : files) {
+                    zip.putNextEntry(new ZipEntry(f.getName()));
+                    InputStream in = new FileInputStream(f);
+                    try { copy(in, zip); } finally { in.close(); }
+                    zip.closeEntry();
+                }
+            } finally { zip.close(); }
+            onLine("حُفظ في مجلد التنزيلات: " + name);
+        } catch (Exception e) {
+            onLine("تعذر حفظ الالتقاط: " + e);
+        }
     }
 
     private File variantCopy(File lib, int index) throws IOException {

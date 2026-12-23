@@ -24,7 +24,7 @@ done
 LIBS=$B/apk/lib/arm64-v8a
 $CLANG -O2 -Wall -Wextra -shared -fPIC -o "$LIBS/libbench.so" \
   -I"$HERE/jni" -I"$B/shaders" -I"$MESA/src/freedreno/vulkan" -idirafter "$MESA/include/android_stub" \
-  "$HERE/jni/bench.c" "$HERE/jni/app.c" -ldl
+  "$HERE/jni/bench.c" "$HERE/jni/app.c" "$HERE/jni/capture.c" -ldl
 $CLANG -O2 -shared -fPIC -Wl,-soname,libhardware.so -o "$LIBS/libhardware.so" "$HERE/jni/hardware_stub.c"
 
 javac --release 8 -nowarn -cp "$JAR" -d "$B/classes" "$HERE"/java/com/turnipbench/*.java

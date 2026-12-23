@@ -13,4 +13,8 @@ void bench_run(const bench_driver *drivers, int count, int rounds, int pause_s,
 /* Prints what each driver reports about itself: compiled shader statistics, the
  * compute shader's code when offered, and extensions compared with the first. */
 void bench_inspect(const bench_driver *drivers, int count, float scale, bench_emit emit, void *user);
+/* Records one submission of a few tests for the first two drivers into
+ * dir/<driver>-<test>.rd, to be decoded with cffdump. */
+void bench_capture(const bench_driver *drivers, int count, const char *dir, float scale, bench_emit emit,
+                   void *user);
 #endif

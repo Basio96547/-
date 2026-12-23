@@ -140,3 +140,11 @@ predicates: حلقة شيدر الرسم 4.70←1.42 (0.83). حلقة بجسم �
 الباتش 0002 (`tune_small` افتراضي على A8XX): يُطفأ بـ `TU_AUTOTUNE_FLAGS=none`. لا يؤثر حين تكون الخوارزمية
 `prefer_sysmem` (drirc لـ DXVK/VKD3D)، فيلزم هناك `TU_AUTOTUNE_ALGO=bandwidth`. لم يُختبر بلعبة ولا dEQP.
 التطبيق 2.2 يقارن: المعدّل، والأصلي (الإعدادان مطفآن)، وprofiled، مع اختبارَي تمريرات خفيفة.
+
+## التقاط أوامر الدرايفر (التطبيق 2.3)
+زر «التقط أوامر Qualcomm»: يعترض `ioctl` لمكتبات gsl/adreno/freedreno داخل العملية (`jni/capture.c`)، ويكتب
+`qcom-*.rd` و`turnip-*.rd` (passes, loop, texture, geometry) في zip بمجلد التنزيلات.
+الفك: `ninja -C ~/turnip-work/build-host` بعد `meson configure -Dtools=freedreno,drm-shim`، ثم
+`RNN_PATH=~/turnip-work/src/src/freedreno/registers cffdump file.rd`.
+جُرّب هنا: كاتب الملف (يقرؤه cffdump) واعتراض ioctl على libvulkan_freedreno. **لم يُجرَّب** مع KGSL على الهاتف.
+المخازن الأكبر من 8 MB تُتخطى. بناء `jni/host_main.c` صار يحتاج `jni/capture.c`.
