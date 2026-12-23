@@ -1,0 +1,6 @@
+{
+  "name": "AdrenoForge 8E",
+  "description": "استوديو هندسي متكامل لبناء وتخصيص وتحسين تعريف GPU لمعالج Snapdragon 8 Elite (Adreno 830) مع محاكي حرارة وأداء ومصدّر حزم AdrenoTools وTurnip وKGSL.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
