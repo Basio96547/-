@@ -56,8 +56,7 @@ public class MainActivity extends Activity {
     private static final String[][] VARIANTS = {
         // the shader cache would hand one variant the shaders built by another
         {"", "MESA_SHADER_CACHE_DISABLE=true", "base"},
-        {" | بلا فك الحلقات", "MESA_SHADER_CACHE_DISABLE=true;IR3_UNROLL=0", "base"},
-        {" | معالج oryon", "MESA_SHADER_CACHE_DISABLE=true", "oryon"},
+        {" | PGO", "MESA_SHADER_CACHE_DISABLE=true", "pgo"},
     };
 
     @Override

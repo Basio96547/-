@@ -31,7 +31,7 @@ javac --release 8 -nowarn -cp "$JAR" -d "$B/classes" "$HERE"/java/com/turnipbenc
 dalvik-exchange --dex --min-sdk-version=26 --output="$B/apk/classes.dex" "$B/classes"
 cp "$ZIP" "$B/apk/assets/base.zip"
 # Optional CPU-side builds of the same driver, compared by the app.
-for v in oryon; do
+for v in pgo; do
   f=$(ls "$WORK/out-$v"/turnip-a830-*.zip 2>/dev/null || true)
   [ -z "$f" ] || cp "$f" "$B/apk/assets/$v.zip"
 done

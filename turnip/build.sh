@@ -2,6 +2,7 @@
 # Rebuilds the Turnip driver for Adreno 830 (KGSL) from the pinned Mesa commit.
 # Usage: ./build.sh            (Linux x86_64 / WSL2, inside the Linux filesystem)
 #        MCPU=oryon-1 OUT=dir ./build.sh            (CPU-side variant; Mesa rejects LTO)
+#        PGO=file.profdata OUT=dir ./build.sh       (profile from ./pgo.sh)
 # Needs: git curl unzip zip ninja flex bison glslangValidator patchelf python3-venv
 #        (ccache optional). The NDK and Python packages are fetched into $WORK.
 set -euo pipefail
@@ -58,6 +59,10 @@ if [ -f "$SERIES" ]; then
   done < "$SERIES"
 fi
 
+ARGS=""
+[ -z "${MCPU:-}" ] || ARGS="'-mcpu=$MCPU'"
+[ -z "${PGO:-}" ] || ARGS="$ARGS${ARGS:+, }'-fprofile-instr-use=$PGO'"
+
 CCACHE=""
 command -v ccache >/dev/null && CCACHE="'ccache', "
 cat > "$WORK/cross.txt" <<CROSS
@@ -72,8 +77,8 @@ pkg-config = ['/usr/bin/env', 'false']
 
 [built-in options]
 cpp_link_args = ['-static-libstdc++']
-${MCPU:+c_args = ['-mcpu=$MCPU']}
-${MCPU:+cpp_args = ['-mcpu=$MCPU']}
+${ARGS:+c_args = [$ARGS]}
+${ARGS:+cpp_args = [$ARGS]}
 
 [host_machine]
 system = 'android'
