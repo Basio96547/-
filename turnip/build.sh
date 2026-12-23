@@ -2,8 +2,10 @@
 # Rebuilds the Turnip driver for Adreno 830 (KGSL) from the pinned Mesa commit.
 # Usage: ./build.sh            (Linux x86_64 / WSL2, inside the Linux filesystem)
 #        MCPU=oryon-1 OUT=dir ./build.sh            (CPU-side variant; Mesa rejects LTO)
-#        PGO=file.profdata OUT=dir ./build.sh       (profile from ./pgo.sh)
-# Needs: git curl unzip zip ninja flex bison glslangValidator patchelf python3-venv
+#        PGO=none ./build.sh                        (without profile guidance)
+# By default the build is profile guided: pgo.sh collects the profile from the
+# same source on this machine first (PGO=file.profdata uses an existing one).
+# Needs: git curl unzip zip ninja flex bison glslangValidator patchelf python3-venv libvulkan-dev
 #        (ccache optional). The NDK and Python packages are fetched into $WORK.
 set -euo pipefail
 
@@ -57,6 +59,13 @@ if [ -f "$SERIES" ]; then
     case "$p" in ''|'#'*) continue ;; esac
     git -C "$SRC" -c user.name=build -c user.email=build@localhost am -q "$HERE/patches/$p"
   done < "$SERIES"
+fi
+
+if [ "${PGO:-auto}" = auto ]; then
+  WORK="$WORK" ANDROID_NDK_HOME="$NDK" "$HERE/pgo.sh"
+  PGO=$WORK/pgo.profdata
+elif [ "$PGO" = none ]; then
+  PGO=""
 fi
 
 ARGS=""

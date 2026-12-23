@@ -30,11 +30,6 @@ $CLANG -O2 -shared -fPIC -Wl,-soname,libhardware.so -o "$LIBS/libhardware.so" "$
 javac --release 8 -nowarn -cp "$JAR" -d "$B/classes" "$HERE"/java/com/turnipbench/*.java
 dalvik-exchange --dex --min-sdk-version=26 --output="$B/apk/classes.dex" "$B/classes"
 cp "$ZIP" "$B/apk/assets/base.zip"
-# Optional CPU-side builds of the same driver, compared by the app.
-for v in pgo; do
-  f=$(ls "$WORK/out-$v"/turnip-a830-*.zip 2>/dev/null || true)
-  [ -z "$f" ] || cp "$f" "$B/apk/assets/$v.zip"
-done
 
 aapt package -f -M "$HERE/AndroidManifest.xml" -I "$JAR" -F "$B/unaligned.apk"
 (cd "$B/apk" && zip -q -r "$B/unaligned.apk" classes.dex lib assets)

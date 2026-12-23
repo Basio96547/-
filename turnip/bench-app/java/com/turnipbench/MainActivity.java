@@ -56,7 +56,8 @@ public class MainActivity extends Activity {
     private static final String[][] VARIANTS = {
         // the shader cache would hand one variant the shaders built by another
         {"", "MESA_SHADER_CACHE_DISABLE=true", "base"},
-        {" | PGO", "MESA_SHADER_CACHE_DISABLE=true", "pgo"},
+        {" | خامات", "MESA_SHADER_CACHE_DISABLE=true;FD8_SWIZ_IDENTITY=1;FD8_TILE_ALL=1", "base"},
+        {" | hysteresis", "MESA_SHADER_CACHE_DISABLE=true;TU_PS_HYSTERESIS=0x2000", "base"},
     };
 
     @Override

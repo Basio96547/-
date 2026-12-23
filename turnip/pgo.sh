@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Collects a CPU profile for PGO: builds the patched source for this desktop with
 # instrumentation, runs the test app's workload on it (drm-shim stands in for
-# the GPU), and writes $WORK/pgo.profdata. Then:
-#   PGO=$HOME/turnip-work/pgo.profdata ./build.sh
-# Run ./build.sh and bench-app/build.sh once first (patched source, shader headers).
+# the GPU), and writes $WORK/pgo.profdata. build.sh runs it by itself, after it
+# has put the patched source in $WORK/src and fetched the NDK.
 # Needs: libvulkan-dev (the Vulkan loader for the desktop run)
 set -euo pipefail
 
@@ -58,7 +57,12 @@ PATH="$PATH:$TC/bin" meson setup "$B" "$SRC" --native-file "$DATA/native.ini" \
 PATH="$PATH:$TC/bin" ninja -C "$B" src/freedreno/vulkan/libvulkan_freedreno.so \
   src/freedreno/drm-shim/libfreedreno_noop_drm_shim.so
 
-cc -O2 -o "$DATA/train" -I"$SRC/include" -I"$HERE/bench-app/jni" -I"$WORK/bench-app/shaders" \
+mkdir -p "$DATA/shaders"
+for f in "$HERE"/bench-app/shaders/*.{comp,vert,frag}; do
+  n=$(basename "$f")
+  glslangValidator -V --target-env vulkan1.1 --vn "spv_${n/./_}" -o "$DATA/shaders/$n.h" "$f" >/dev/null
+done
+cc -O2 -o "$DATA/train" -I"$SRC/include" -I"$HERE/bench-app/jni" -I"$DATA/shaders" \
   -I"$SRC/src/freedreno/vulkan" "$HERE"/bench-app/jni/{bench.c,capture.c,host_main.c} -ldl -lpthread
 cat > "$DATA/icd.json" <<JSON
 {"file_format_version":"1.0.0","ICD":{"library_path":"$B/src/freedreno/vulkan/libvulkan_freedreno.so","api_version":"1.4.0"}}
