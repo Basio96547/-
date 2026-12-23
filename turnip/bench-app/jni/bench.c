@@ -983,6 +983,85 @@ void bench_run(const bench_driver *drivers, int count, int rounds, int pause_s, 
    }
 }
 
+static long resident_kb(void) {
+   long pages = 0, rss = 0;
+   FILE *f = fopen("/proc/self/statm", "r");
+   if (f) {
+      if (fscanf(f, "%ld %ld", &pages, &rss) != 2) rss = 0;
+      fclose(f);
+   }
+   return rss * (sysconf(_SC_PAGESIZE) / 1024);
+}
+
+/* Repeats mixed work and compares every picture and compute result with the
+ * first ones. Everything is created again each minute, which shows leaks. */
+void bench_soak(const bench_driver *d, int seconds, float scale, bench_emit emit, void *user) {
+   static const int work[] = { T_GEOM, T_TEX, T_POST, T_FRAG_LOOP, T_PASSES, T_ALU_BODY, T_FILL_DRAWS, T_TINY };
+   static const int frame[FRAMES] = { T_GEOM, T_FRAG_LOOP, T_TEX, T_POST };
+   enum { WORK = sizeof(work) / sizeof(work[0]) };
+   uint8_t *first[FRAMES] = { NULL };
+   float *numbers = NULL;
+   long submits = 0, pictures = 0, bad_pictures = 0, first_kb = 0, kb = 0;
+   double worst_number = 0, first_ms = 0, last_ms = 0, slowest = 0;
+   int failed = 0, minutes = 0;
+   g_emit = emit;
+   g_user = user;
+   PFN_vkGetInstanceProcAddr gipa = load_driver(d);
+   if (!gipa) return;
+   set_driver_env(d->env, 1);
+   double start = now_ms(), end = start + seconds * 1e3;
+   while (!failed && now_ms() < end) {
+      ctx c;
+      memset(&c, 0, sizeof(c));
+      failed = setup(&c, gipa, scale);
+      double minute_end = now_ms() + 60e3, spent = 0;
+      if (minute_end > end) minute_end = end;
+      long loops = 0;
+      while (!failed && now_ms() < minute_end) {
+         for (int k = 0; !failed && k < 20 * WORK; k++) {
+            double ms;
+            failed = begin(&c);
+            if (failed) break;
+            record_test(&c, work[k % WORK]);
+            failed = submit(&c, &ms);
+            if (failed) break;
+            submits++;
+            spent += ms;
+            if (ms > slowest) slowest = ms;
+         }
+         loops += 20;
+         for (int f = 0; !failed && f < FRAMES; f++) {
+            uint8_t *img = NULL;
+            failed = capture(&c, frame[f], &img);
+            if (failed) break;
+            pictures++;
+            if (!first[f]) { first[f] = img; continue; }
+            if (memcmp(img, first[f], (size_t)c.width * c.height * 4)) bad_pictures++;
+            free(img);
+         }
+         if (!failed) {
+            double diff = compute_check(&c, &numbers, !numbers);
+            if (diff < 0) failed = 1;
+            else if (diff > worst_number) worst_number = diff;
+         }
+      }
+      teardown(&c);
+      kb = resident_kb();
+      if (loops) last_ms = spent / loops;
+      if (!minutes++) { first_ms = last_ms; first_kb = kb; }
+      say("== ثبات: الدقيقة %d، متوسط الدورة %.1f ms، GPU %u MHz", minutes, last_ms, gpu_mhz());
+   }
+   set_driver_env(d->env, 0);
+   for (int f = 0; f < FRAMES; f++) free(first[f]);
+   free(numbers);
+   say("===== اختبار الثبات: %s =====", d->name);
+   say("  المدة: %.1f دقيقة، %ld إرسال للمعالج الرسومي%s", (now_ms() - start) / 60e3, submits,
+       failed ? "، ⚠ توقف بخطأ" : "، بلا خطأ");
+   say("  صور مختلفة عن الأولى: %ld من %ld، أكبر فرق في الحساب: %.6f%%", bad_pictures, pictures, worst_number * 100);
+   say("  متوسط الدورة: أول دقيقة %.1f ms، آخر دقيقة %.1f ms، أبطأ إرسال %.1f ms", first_ms, last_ms, slowest);
+   say("  الذاكرة بعد أول دقيقة %ld MB، وفي النهاية %ld MB", first_kb / 1024, kb / 1024);
+}
+
 static void dump_code(const char *text) {
    char line[256];
    size_t printed = 0;

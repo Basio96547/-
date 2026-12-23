@@ -37,25 +37,32 @@ public class MainActivity extends Activity {
     private static final int PICK_ZIP = 1;
     private static final int ROUNDS = 3;
     private static final int PAUSE_SECONDS = 5;
+    private static final long CONFORMANCE_MS = 15 * 60 * 1000;
+    private static final int SOAK_SECONDS = 5 * 60;
+    private static final int BENCH = 0, FULL = 1, INSPECT = 2, CAPTURE = 3;
 
-    private TextView out;
+    private TextView out, status;
     private ScrollView scroll;
-    private Button start, add, look;
+    private Button full, start, add, look;
     private volatile boolean running;
 
     private native void run(String[] names, String[] paths, String[] envs, int rounds, int pauseSeconds);
 
+    private native void soak(String[] names, String[] paths, String[] envs, int index, int seconds);
     private native void inspect(String[] names, String[] paths);
     private native void capture(String[] names, String[] paths, String dir);
     private Button record;
 
     /**
-     * Settings tried on the bundled driver: label, environment variables and the
-     * asset holding the library (another build of the same source).
+     * The bundled Turnip drivers: label added to the name, environment variables
+     * and the asset holding the library. Ours comes first; only the full test
+     * uses the others, which are Mesa without patches and the community build.
      */
     private static final String[][] VARIANTS = {
         // the shader cache would hand one variant the shaders built by another
-        {"", "MESA_SHADER_CACHE_DISABLE=true", "base"},
+        {" (تعريفنا)", "MESA_SHADER_CACHE_DISABLE=true", "base"},
+        {" (Mesa نظيف)", "MESA_SHADER_CACHE_DISABLE=true", "clean"},
+        {" (المجتمع)", "MESA_SHADER_CACHE_DISABLE=true", "banners"},
     };
 
     @Override
@@ -66,14 +73,17 @@ public class MainActivity extends Activity {
         root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         root.setFitsSystemWindows(true);
         root.setPadding(32, 32, 32, 32);
-        start = button(root, "ابدأ الفحص", new View.OnClickListener() {
-            public void onClick(View v) { startBench(false, false); }
+        full = button(root, "الاختبار الشامل النهائي (نحو 30 دقيقة)", new View.OnClickListener() {
+            public void onClick(View v) { startBench(FULL); }
+        });
+        start = button(root, "فحص السرعة فقط", new View.OnClickListener() {
+            public void onClick(View v) { startBench(BENCH); }
         });
         look = button(root, "افحص داخل الدرايفر (ثوانٍ)", new View.OnClickListener() {
-            public void onClick(View v) { startBench(true, false); }
+            public void onClick(View v) { startBench(INSPECT); }
         });
         record = button(root, "التقط أوامر Qualcomm (ثوانٍ)", new View.OnClickListener() {
-            public void onClick(View v) { startBench(true, true); }
+            public void onClick(View v) { startBench(CAPTURE); }
         });
         add = button(root, "أضف درايفر للمقارنة (zip)", new View.OnClickListener() {
             public void onClick(View v) {
@@ -98,6 +108,8 @@ public class MainActivity extends Activity {
                 startActivity(Intent.createChooser(i, "مشاركة النتائج"));
             }
         });
+        status = new TextView(this);
+        root.addView(status);
         out = new TextView(this);
         out.setTextSize(13);
         out.setTextIsSelectable(true);
@@ -138,11 +150,15 @@ public class MainActivity extends Activity {
     }
 
     private File driversDir() { return new File(getFilesDir(), "drivers"); }
-    /** The device header and the final table; everything if the run did not finish. */
+    /** The device header and the result sections, without the per-round lines; everything if there are none. */
     private static String summary(String all) {
-        int table = all.lastIndexOf("===== ");
+        int table = all.indexOf("===== ");
         int rounds = all.indexOf("== ");
-        return table < 0 || rounds < 0 || rounds >= table ? all : all.substring(0, rounds) + all.substring(table);
+        if (table < 0 || rounds < 0 || rounds >= table) return all;
+        StringBuilder s = new StringBuilder(all.substring(0, rounds));
+        for (String line : all.substring(table).split("\n"))
+            if (!line.startsWith("== ")) s.append(line).append('\n');
+        return s.toString();
     }
 
     private File logFile() { return new File(getFilesDir(), "last-results.txt"); }
@@ -224,9 +240,10 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void startBench(final boolean quick, final boolean recording) {
+    private void startBench(final int mode) {
         if (running) return;
         running = true;
+        full.setEnabled(false);
         start.setEnabled(false);
         add.setEnabled(false);
         look.setEnabled(false);
@@ -252,8 +269,9 @@ public class MainActivity extends Activity {
                 }
                 // Mesa reads these options once per loaded library, so each
                 // variant gets its own copy of the file.
-                for (int v = 0; v < (quick ? 1 : VARIANTS.length); v++) {
+                for (int v = 0; v < (mode == FULL ? VARIANTS.length : 1); v++) {
                     File source = lib;
+                    String name = driverName(d);
                     if (!VARIANTS[v][2].equals("base")) {
                         File other = new File(getFilesDir(), "builds/" + VARIANTS[v][2]);
                         try {
@@ -262,9 +280,10 @@ public class MainActivity extends Activity {
                             continue; // this APK was built without that variant
                         }
                         source = new File(other, meta(other).getString("libraryName"));
+                        name = driverName(other);
                     }
                     File copy = variantCopy(source, v);
-                    names.add(driverName(d) + VARIANTS[v][0]);
+                    names.add(name + VARIANTS[v][0]);
                     paths.add(copy.getAbsolutePath());
                     envs.add(VARIANTS[v][1]);
                 }
@@ -279,13 +298,21 @@ public class MainActivity extends Activity {
                         + " | " + Build.DISPLAY);
                 String[] n = names.toArray(new String[0]);
                 String[] p = paths.toArray(new String[0]);
-                if (recording) saveCapture(n, p);
-                else if (quick) MainActivity.this.inspect(n, p);
-                else MainActivity.this.run(n, p, envs.toArray(new String[0]), ROUNDS, PAUSE_SECONDS);
+                String[] e = envs.toArray(new String[0]);
+                if (mode == CAPTURE) saveCapture(n, p);
+                else if (mode == INSPECT) MainActivity.this.inspect(n, p);
+                else MainActivity.this.run(n, p, e, ROUNDS, PAUSE_SECONDS);
+                if (mode == FULL) {
+                    conformance(names, paths);
+                    setStatus("اختبار الثبات: 5 دقائق");
+                    soak(n, p, e, 1, SOAK_SECONDS);
+                    setStatus("");
+                }
                 onLine("انتهى الفحص");
                 runOnUiThread(new Runnable() {
                     public void run() {
                         running = false;
+                        full.setEnabled(true);
                         start.setEnabled(true);
                         add.setEnabled(true);
                         look.setEnabled(true);
@@ -295,6 +322,38 @@ public class MainActivity extends Activity {
                 });
             }
         }.start();
+    }
+
+    /** The official Vulkan tests on the phone's driver, ours and Mesa without patches. */
+    private void conformance(ArrayList<String> names, ArrayList<String> paths) {
+        try {
+            File dir = new File(getFilesDir(), "cts");
+            unpack(getAssets().open("cts.zip"), dir);
+            new Conformance(new File(getApplicationInfo().nativeLibraryDir), dir, new Conformance.Log() {
+                public void line(String text) { onLine(text); }
+                public void status(String text) { setStatus(text); }
+            }).run(names.subList(0, 3), paths.subList(0, 3), 1, 2, CONFORMANCE_MS);
+        } catch (Exception e) {
+            onLine("تعذرت اختبارات Vulkan الرسمية: " + e);
+        }
+    }
+
+    private void unpack(InputStream source, File dir) throws IOException {
+        ZipInputStream zip = new ZipInputStream(source);
+        try {
+            for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
+                File f = new File(dir, e.getName());
+                if (!f.getCanonicalPath().startsWith(dir.getCanonicalPath() + "/")) throw new IOException(e.getName());
+                if (e.isDirectory()) continue;
+                f.getParentFile().mkdirs();
+                FileOutputStream o = new FileOutputStream(f);
+                try { copy(zip, o); } finally { o.close(); }
+            }
+        } finally { zip.close(); }
+    }
+
+    private void setStatus(final String text) {
+        runOnUiThread(new Runnable() { public void run() { status.setText(text); } });
     }
 
     /** Records the command streams and saves them as one zip in Downloads. */
@@ -344,7 +403,7 @@ public class MainActivity extends Activity {
 
     /** Called from native code. Every line is saved at once so a driver crash keeps the log. */
     void onLine(String line) {
-        if (line.startsWith("== ")) {
+        if (line.startsWith("== ") || line.startsWith("===== ")) {
             Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
             if (b != null) line += "  [حرارة البطارية " +
                     b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10.0 + "°]";

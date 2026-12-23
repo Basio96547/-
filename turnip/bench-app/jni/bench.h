@@ -17,4 +17,7 @@ void bench_inspect(const bench_driver *drivers, int count, float scale, bench_em
  * dir/<driver>-<test>.rd, to be decoded with cffdump. */
 void bench_capture(const bench_driver *drivers, int count, const char *dir, float scale, bench_emit emit,
                    void *user);
+/* Runs mixed work on one driver for a while and reports errors, changed output,
+ * slowdown and memory growth. */
+void bench_soak(const bench_driver *driver, int seconds, float scale, bench_emit emit, void *user);
 #endif

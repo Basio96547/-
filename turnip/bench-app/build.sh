@@ -27,9 +27,17 @@ $CLANG -O2 -Wall -Wextra -shared -fPIC -o "$LIBS/libbench.so" \
   "$HERE/jni/bench.c" "$HERE/jni/app.c" "$HERE/jni/capture.c" -ldl
 $CLANG -O2 -shared -fPIC -Wl,-soname,libhardware.so -o "$LIBS/libhardware.so" "$HERE/jni/hardware_stub.c"
 
+$CLANG -O2 -Wall -Wextra -shared -fPIC -idirafter "$MESA/include/android_stub" \
+  -o "$LIBS/libturnip-shim.so" "$HERE/jni/shim.c" -ldl
+
 javac --release 8 -nowarn -cp "$JAR" -d "$B/classes" "$HERE"/java/com/turnipbench/*.java
 dalvik-exchange --dex --min-sdk-version=26 --output="$B/apk/classes.dex" "$B/classes"
 cp "$ZIP" "$B/apk/assets/base.zip"
+# Made by full.sh; without them the app still has the speed test.
+if [ -d "$WORK/full" ]; then
+  cp "$WORK"/full/{clean,banners,cts}.zip "$B/apk/assets/"
+  cp "$WORK/full/libdeqp-vk.so" "$LIBS/"
+fi
 
 aapt package -f -M "$HERE/AndroidManifest.xml" -I "$JAR" -F "$B/unaligned.apk"
 (cd "$B/apk" && zip -q -r "$B/unaligned.apk" classes.dex lib assets)
