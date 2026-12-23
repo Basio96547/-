@@ -67,10 +67,10 @@
 INSTANCE_FUNCS(DECL)
 DEVICE_FUNCS(DECL)
 
-enum { T_ALU, T_ALU_UNROLLED, T_ALU_BODY, T_FRAG_LOOP, T_TEX, T_FILL, T_GEOM, T_FILL_DRAWS, T_GEOM_DRAWS, T_PASSES, T_POST, T_TINY, T_COMPILE, T_COUNT };
+enum { T_ALU, T_ALU_UNROLLED, T_ALU_BODY, T_FRAG_LOOP, T_TEX, T_FILL, T_GEOM, T_FILL_DRAWS, T_GEOM_DRAWS, T_PASSES, T_POST, T_TINY, T_RECORD, T_COMPILE, T_COUNT };
 static const char *const test_name[T_COUNT] = {
    "حساب compute", "حساب بلا حلقة", "حساب بحلقة جسمها كبير", "حلقة في شيدر رسم", "خامات (texture)", "تعبئة وشفافية", "هندسة وعمق",
-   "تعبئة (64 أمر رسم)", "هندسة (64 أمر رسم)", "64 render pass", "32 تمرير بعد المعالجة", "64 تمرير صغير", "ترجمة 48 pipeline"
+   "تعبئة (64 أمر رسم)", "هندسة (64 أمر رسم)", "64 render pass", "32 تمرير بعد المعالجة", "64 تمرير صغير", "تجهيز 20000 أمر رسم (معالج مركزي)", "ترجمة 48 pipeline"
 };
 #define SAMPLES 30
 #define WARMUP_MS 300
@@ -642,6 +642,27 @@ static void record_test(ctx *c, int test) {
    }
 }
 
+/* CPU time the driver needs to record draws with the state changes of a game.
+ * Nothing is submitted: the GPU takes no part. */
+static int record_draws(ctx *c, double *ms) {
+   double start = now_ms();
+   if (begin(c)) return -1;
+   start_pass(c, c->clear_pass);
+   for (int i = 0; i < 20000; i++) {
+      if (!(i % 4)) {
+         VkPipeline pipe = i % 16 == 8 ? c->tex_pipe : i % 8 ? c->geom : c->fill;
+         vkCmdBindPipeline(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+         if (pipe == c->tex_pipe)
+            vkCmdBindDescriptorSets(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->layout, 0, 1, &c->set, 0, NULL);
+      }
+      vkCmdDraw(c->cmd, 3, 1, 0, 0);
+   }
+   vkCmdEndRenderPass(c->cmd);
+   if (vkEndCommandBuffer(c->cmd)) return -1;
+   *ms = now_ms() - start;
+   return 0;
+}
+
 static int compile_test(ctx *c, double *ms, double *p95) {
    VkShaderModule m = module(c, spv_compile_comp, sizeof(spv_compile_comp));
    VkPipeline pipes[64];
@@ -779,9 +800,13 @@ static int run_once(ctx *c, result *res, int round, uint8_t **reference, int is_
          double start = now_ms();
          for (int i = 0, n = 0; n < SAMPLES; i++) {
             double v;
-            if (begin(c)) return -1;
-            record_test(c, t);
-            if (submit(c, &v)) return -1;
+            if (t == T_RECORD) {
+               if (record_draws(c, &v)) return -1;
+            } else {
+               if (begin(c)) return -1;
+               record_test(c, t);
+               if (submit(c, &v)) return -1;
+            }
             if (i >= 10 && now_ms() - start >= WARMUP_MS) ms[n++] = v;
          }
          qsort(ms, SAMPLES, sizeof(double), cmp_double);
