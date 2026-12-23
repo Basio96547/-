@@ -32,7 +32,7 @@ public class MainActivity extends Activity {
     static { System.loadLibrary("bench"); }
 
     private static final int PICK_ZIP = 1;
-    private static final int ROUNDS = 2;
+    private static final int ROUNDS = 1;
     private static final int PAUSE_SECONDS = 5;
 
     private TextView out;
@@ -47,7 +47,9 @@ public class MainActivity extends Activity {
     /** Settings tried on the bundled driver: label and environment variable. */
     private static final String[][] VARIANTS = {
         {"", null},
-        {" | أقصى تردد", "TU_KGSL_PWR_MAX=1"},
+        {" | nolrz", "TU_DEBUG=nolrz"},
+        {" | noubwc", "TU_DEBUG=noubwc"},
+        {" | computeroundrobin", "TU_DEBUG=computeroundrobin"},
     };
 
     @Override

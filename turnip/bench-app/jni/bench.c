@@ -20,6 +20,7 @@
 #include "bench.h"
 #include "alu.comp.h"
 #include "compile.comp.h"
+#include "unrolled.comp.h"
 #include "subgroup.comp.h"
 #include "fill.vert.h"
 #include "fill.frag.h"
@@ -50,9 +51,9 @@
 INSTANCE_FUNCS(DECL)
 DEVICE_FUNCS(DECL)
 
-enum { T_ALU, T_FILL, T_GEOM, T_FILL_DRAWS, T_GEOM_DRAWS, T_PASSES, T_COMPILE, T_COUNT };
+enum { T_ALU, T_ALU_UNROLLED, T_FILL, T_GEOM, T_FILL_DRAWS, T_GEOM_DRAWS, T_PASSES, T_COMPILE, T_COUNT };
 static const char *const test_name[T_COUNT] = {
-   "حساب compute", "تعبئة وشفافية", "هندسة وعمق",
+   "حساب compute", "حساب بلا حلقة", "تعبئة وشفافية", "هندسة وعمق",
    "تعبئة (64 أمر رسم)", "هندسة (64 أمر رسم)", "64 render pass", "ترجمة 48 pipeline"
 };
 #define SAMPLES 30
@@ -181,7 +182,7 @@ typedef struct {
    VkPipelineLayout layout;
    VkRenderPass clear_pass, load_pass;
    VkFramebuffer fb;
-   VkPipeline alu, subgroup, fill, geom;
+   VkPipeline alu, unrolled, subgroup, fill, geom;
    int has_subgroup, has_exec;
    VkExtensionProperties *ext;
    uint32_t ext_count;
@@ -426,6 +427,11 @@ static int setup(ctx *c, PFN_vkGetInstanceProcAddr gipa, float scale) {
    VkShaderModule gv = module(c, spv_geom_vert, sizeof(spv_geom_vert)), gf = module(c, spv_geom_frag, sizeof(spv_geom_frag));
    int err = compute_pipeline(c, alu, NULL, &c->alu) || graphics_pipeline(c, fv, ff, 1, 0, &c->fill) ||
              graphics_pipeline(c, gv, gf, 0, 1, &c->geom);
+   if (!err) {
+      VkShaderModule um = module(c, spv_unrolled_comp, sizeof(spv_unrolled_comp));
+      err = compute_pipeline(c, um, NULL, &c->unrolled);
+      vkDestroyShaderModule(c->dev, um, NULL);
+   }
    if (!err && c->has_subgroup) {
       VkShaderModule sm = module(c, spv_subgroup_comp, sizeof(spv_subgroup_comp));
       err = compute_pipeline(c, sm, NULL, &c->subgroup);
@@ -472,8 +478,8 @@ static void record_dispatch(ctx *c, VkPipeline p, uint32_t groups) {
 }
 
 static void record_test(ctx *c, int test) {
-   if (test == T_ALU) {
-      record_dispatch(c, c->alu, c->groups ? c->groups : 1);
+   if (test == T_ALU || test == T_ALU_UNROLLED) {
+      record_dispatch(c, test == T_ALU ? c->alu : c->unrolled, c->groups ? c->groups : 1);
    } else if (test == T_FILL) {
       start_pass(c, c->clear_pass);
       vkCmdBindPipeline(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->fill);
@@ -558,8 +564,8 @@ static int capture(ctx *c, uint8_t **out) {
 static void teardown(ctx *c) {
    if (c->dev && vkDestroyDevice) {
       vkDeviceWaitIdle(c->dev);
-      VkPipeline pipes[] = { c->alu, c->subgroup, c->fill, c->geom };
-      for (int i = 0; i < 4; i++) vkDestroyPipeline(c->dev, pipes[i], NULL);
+      VkPipeline pipes[] = { c->alu, c->unrolled, c->subgroup, c->fill, c->geom };
+      for (int i = 0; i < 5; i++) vkDestroyPipeline(c->dev, pipes[i], NULL);
       vkDestroyFramebuffer(c->dev, c->fb, NULL);
       vkDestroyRenderPass(c->dev, c->clear_pass, NULL);
       vkDestroyRenderPass(c->dev, c->load_pass, NULL);
@@ -809,6 +815,7 @@ void bench_inspect(const bench_driver *drivers, int count, float scale, bench_em
          say("  عدد الإضافات: %u", c.ext_count);
          if (c.has_exec) {
             dump_pipeline(&c, c.alu, "compute", 1);
+            dump_pipeline(&c, c.unrolled, "بلا حلقة", 1);
             dump_pipeline(&c, c.fill, "تعبئة", 0);
             dump_pipeline(&c, c.geom, "هندسة", 0);
          } else {

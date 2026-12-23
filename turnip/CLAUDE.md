@@ -92,7 +92,11 @@ compute عند Qualcomm: ‏47 تعليمة (ALU 11) مقابل 46 عند Turnip
 من محمّل Android لأن Turnip يُفحص مباشرة، فلا تُقارن.
 | الباتش | المصدر | السبب | النتيجة |
 |---|---|---|---|
-| experimental/0001 (`TU_KGSL_PWR_MAX=1`) | فكرة من Banners `apply_mtr_pwr_max.py`، وكودنا على `msm_kgsl.h` | فرضية التردد | لم تُقَس بعد |
+| experimental/0001 (`TU_KGSL_PWR_MAX=1`) | فكرة من Banners، وكودنا على `msm_kgsl.h` | فرضية التردد | بلا أثر، **حُذف** |
 
 ملاحظة: ثوابت `apply_mtr_pwr_max.py` لا تطابق `msm_kgsl.h` (الخاصية 0x18 بدل 0x12، وبنية مختلفة).
-البناء التجريبي: `SERIES=$PWD/patches/series-exp OUT=~/turnip-work/out-exp ./build.sh` ثم `DRIVER_ZIP=... bench-app/build.sh`.
+البناء التجريبي (عند وجود باتش): `SERIES=... OUT=... ./build.sh` ثم `DRIVER_ZIP=... bench-app/build.sh`.
+
+## قياس التردد (الإصدار 1.6، جولتان)
+التردد المقروء 1200 MHz للدرايفرين في كل اختبار. مع طلب أقصى تردد: compute ‏19.37 مقابل 19.41. التردد ليس السبب.
+الوسيط Qualcomm|Turnip: compute ‏17.05|19.41 — 64 pass ‏4.21|5.66 — هندسة 64 draw ‏2.49|3.02 — تعبئة 64 draw ‏5.85|5.72.
