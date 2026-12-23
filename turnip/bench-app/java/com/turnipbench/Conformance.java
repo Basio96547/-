@@ -108,7 +108,7 @@ final class Conformance {
             }
             failures.put(d, f);
         }
-        log.line("اختلاف نتيجتنا عن Mesa النظيف: " + again + "، وعن أي درايفر: " + total);
+        log.line("اختلاف نتيجتنا عن " + clean.name + ": " + again + "، وعن أي درايفر: " + total);
         for (String c : differ) {
             StringBuilder s = new StringBuilder("  ").append(c.replace("dEQP-VK.", "")).append(" |");
             for (Driver d : drivers) {

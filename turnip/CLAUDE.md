@@ -28,15 +28,20 @@ SM-S938B، Android 17، chip ID ‏`0x44050001`، gmem ‏12288 KB، درايف�
 النتائج النهائية وجدول المقارنة في `RESULTS.md`. حُذف لعدم المكسب: جلب 4 خامات، evict، TILE_ALL والسويزل، hysteresis،
 إبقاء CCU، `-mcpu=oryon-1`، `TU_KGSL_PWR_MAX`.
 
-مراجع المرحلة 2 (لم تُطبَّق):
-- `frana032/turnip-830-eden` عند `2d2df3e`: ‏0001–0005 و`prova/0008` تنطبق بـ `git am` على `0db4b3b` (لم تُبنَ ولم تُختبر).
+‏`+fix3` يضيف 0005–0009 من التسعة (المصدر والأثر في `RESULTS.md`)، وفُحص بالمحاكاة فقط.
+في 0008 عدّلنا الأصل: `KGSL_MEMFLAGS_FORCE_32BIT` على العنوان البديل لا على الذاكرة خلفه، لأن الـ GPU يقرأ منه
+(النواة تقبله في `gpumem_alloc_vbo_entry`، وتنقل `IOCOHERENT` من الأصل إلى الخريطة).
+في التطبيق 4.2 قياسان جديدان: انتظار query ووقت المعالج فيه (لـ 0009)، وإنشاء أوامر وحذفها (كلفة 0008).
+
+مراجع المرحلة 2:
+- `frana032/turnip-830-eden` عند `2d2df3e`: ‏0001–0005 و`prova/0008` تنطبق بـ `git am` على `0db4b3b`. طُبّق 0001 و0005 و0008.
   0001 يبدو زائدًا (انظر الحقيقة 1). فيه أيضًا r8–r12 (0009–0026)، يلزم التحقق أيها داخل أساسنا.
-- `The412Banner/Banners-Turnip` فرع A8xx عند `716cc47`: نسخة محلية للقراءة.
+- `The412Banner/Banners-Turnip` فرع A8xx عند `716cc47`: طُبّق a8xx-winnative ‏0003 و0005.
 
 ## الحقائق على `0db4b3b`
 1. غير دقيقة: المدخل `0xffff44050000` يطابق معرّف KGSL ‏`0x44050000` أيضًا، لأن `dev_id_compare` يتجاهل fuse-id (بالقراءة، لم تُشغَّل).
 2. صحيحة: QCTDD11454083، وانتظار KGSL بمهلة صفر، و`prefer_sysmem` لـ DXVK/vkd3d، و`tu_allow_concurrent_binning=False`.
-3. التسعة تنطبق على `0db4b3b` متتالية (Banners ‏0006 بـ `git apply --3way`). لم تُبنَ مجتمعة.
+3. التسعة تنطبق على `0db4b3b` متتالية (Banners ‏0006 بـ `git apply --3way`). بُني منها خمسة مع باتشاتنا.
 4. winnative ‏0001 و0002 و0004 لا تنطبق كل منها وحدها. من 0004: جزء الـ flush موجود في main، ومواضع
    `tu_init_hw` و`tu6_emit_bindless_bases` و`r3d_common` ما زالت تكتب `SP_UPDATE_CNTL` فقط.
 - الأفخاخ: `SHARED_SIZE` خمس بتات، و`a8xx_base.supports_double_threadsize=False`.

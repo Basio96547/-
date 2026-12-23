@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Prepares what the full test adds to the APK, in $WORK/full:
+#   prev.zip       our previous build (+fix2: the first four patches)
 #   clean.zip      Mesa at the same commit without patches or PGO
 #   banners.zip    the community A8xx driver it is compared with
 #   libdeqp-vk.so  the official Vulkan tests (an executable; the name lets Android install it)
@@ -23,6 +24,10 @@ ln -sfn "$WORK/venv" "$CLEAN/venv"
 ln -sfn "$WORK/mesa" "$CLEAN/mesa"
 WORK=$CLEAN SERIES=/nonexistent PGO=none OUT=$CLEAN/out "$HERE/../build.sh" > "$FULL/clean.log" 2>&1
 cp "$CLEAN"/out/turnip-a830-*.zip "$FULL/clean.zip"
+
+head -4 "$HERE/../patches/series" > "$FULL/prev-series"
+WORK=$CLEAN SERIES=$FULL/prev-series PGO=$WORK/pgo.profdata OUT=$CLEAN/out-prev "$HERE/../build.sh" > "$FULL/prev.log" 2>&1
+cp "$CLEAN"/out-prev/turnip-a830-*.zip "$FULL/prev.zip"
 
 curl -fsSL --retry 3 -o "$FULL/banners.zip" \
   "https://github.com/The412Banner/Banners-Turnip/releases/download/$BANNERS_TAG/Turnip-$BANNERS_TAG-A8xx.zip"

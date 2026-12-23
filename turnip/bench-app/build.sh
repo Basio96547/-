@@ -33,9 +33,10 @@ $CLANG -O2 -Wall -Wextra -shared -fPIC -idirafter "$MESA/include/android_stub" \
 javac --release 8 -nowarn -cp "$JAR" -d "$B/classes" "$HERE"/java/com/turnipbench/*.java
 dalvik-exchange --dex --min-sdk-version=26 --output="$B/apk/classes.dex" "$B/classes"
 cp "$ZIP" "$B/apk/assets/base.zip"
-# Made by full.sh; without them the app still has the speed test.
+# Made by full.sh; without them the app still has the speed test. WITH picks the
+# drivers to compare with: prev, clean, banners.
 if [ -d "$WORK/full" ]; then
-  cp "$WORK"/full/{clean,banners,cts}.zip "$B/apk/assets/"
+  for z in cts ${WITH:-prev}; do cp "$WORK/full/$z.zip" "$B/apk/assets/"; done
   cp "$WORK/full/libdeqp-vk.so" "$LIBS/"
 fi
 

@@ -63,7 +63,8 @@
    F(vkDestroyImage) F(vkDestroyImageView) F(vkDestroyShaderModule) F(vkDestroyDescriptorSetLayout) \
    F(vkDestroyPipelineLayout) F(vkDestroyDescriptorPool) F(vkDestroyRenderPass) \
    F(vkDestroyFramebuffer) F(vkDestroyCommandPool) F(vkDestroyFence) \
-   F(vkCreateSampler) F(vkDestroySampler) F(vkCmdCopyBufferToImage)
+   F(vkCreateSampler) F(vkDestroySampler) F(vkCmdCopyBufferToImage) F(vkCreateQueryPool) \
+   F(vkDestroyQueryPool) F(vkCmdResetQueryPool) F(vkCmdBeginQuery) F(vkCmdEndQuery) F(vkGetQueryPoolResults)
 
 #define DECL(n) static PFN_##n n;
 INSTANCE_FUNCS(DECL)
@@ -93,6 +94,8 @@ typedef struct {
    unsigned low_mhz[T_COUNT]; /* lowest GPU clock read after this test; 0 unknown */
    int runs, failed;
    unsigned cached, buffers; /* large GPU buffers while the tests run */
+   double query_ms[MAX_ROUNDS], query_cpu[MAX_ROUNDS]; /* wait for a query, and CPU time it used */
+   double churn_ms[MAX_ROUNDS]; /* create, record and free command buffers */
    int subgroup;      /* 1 pass, 0 fail, -1 unsupported */
    double compute_diff; /* largest relative difference of compute output; -1 unknown */
    checks_report checks;
@@ -200,6 +203,7 @@ typedef struct {
    VkPhysicalDevice phys;
    VkDevice dev;
    VkQueue queue;
+   uint32_t family;
    VkCommandBuffer cmd;
    VkFence fence;
    VkCommandPool pool;
@@ -442,6 +446,7 @@ static int setup(ctx *c, PFN_vkGetInstanceProcAddr gipa, float scale) {
 #define LOAD_D(n) n = (PFN_##n)vkGetDeviceProcAddr(c->dev, #n);
    DEVICE_FUNCS(LOAD_D)
    vkGetDeviceQueue(c->dev, family, 0, &c->queue);
+   c->family = family;
 
    /* S25 Ultra native resolution; shrunk for host testing. */
    c->width = (uint32_t)(1440 * scale);
@@ -714,6 +719,99 @@ static int compile_test(ctx *c, double *ms, double *p95) {
    return 0;
 }
 
+static double cpu_ms(void) {
+   struct timespec t;
+   clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+   return t.tv_sec * 1000.0 + t.tv_nsec / 1e6;
+}
+
+/* Waits for an occlusion result right after submitting, as Eden does every
+ * frame: how long it takes, and how much CPU time the waiting itself burns. */
+static int query_wait(ctx *c, double *wall, double *cpu) {
+   VkQueryPoolCreateInfo qi = { .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+      .queryType = VK_QUERY_TYPE_OCCLUSION, .queryCount = 1 };
+   VkQueryPool pool;
+   CHECK(vkCreateQueryPool(c->dev, &qi, NULL, &pool));
+   double w[SAMPLES], u[SAMPLES];
+   for (int i = 0; i < SAMPLES + 10; i++) {
+      if (begin(c)) return -1;
+      vkCmdResetQueryPool(c->cmd, pool, 0, 1);
+      start_pass(c, c->clear_pass);
+      vkCmdBindPipeline(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->fill);
+      vkCmdBeginQuery(c->cmd, pool, 0, 0);
+      vkCmdDraw(c->cmd, 3, 64, 0, 0);
+      vkCmdEndQuery(c->cmd, pool, 0);
+      vkCmdEndRenderPass(c->cmd);
+      CHECK(vkEndCommandBuffer(c->cmd));
+      VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &c->cmd };
+      CHECK(vkResetFences(c->dev, 1, &c->fence));
+      CHECK(vkQueueSubmit(c->queue, 1, &si, c->fence));
+      uint64_t samples = 0;
+      if (!i) { /* pgo.sh trains on a GPU that executes nothing: skip instead of waiting */
+         CHECK(vkWaitForFences(c->dev, 1, &c->fence, VK_TRUE, 20000000000ull));
+         if (vkGetQueryPoolResults(c->dev, pool, 0, 1, sizeof(samples), &samples, sizeof(samples),
+                                   VK_QUERY_RESULT_64_BIT) == VK_NOT_READY) {
+            say("  انتظار query: لم يُقس، النتيجة لم تصل بعد انتهاء الأوامر");
+            vkDestroyQueryPool(c->dev, pool, NULL);
+            *wall = *cpu = 0;
+            return 0;
+         }
+      }
+      double t = now_ms(), k = cpu_ms();
+      CHECK(vkGetQueryPoolResults(c->dev, pool, 0, 1, sizeof(samples), &samples, sizeof(samples),
+                                  VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT));
+      if (i >= 10) { w[i - 10] = now_ms() - t; u[i - 10] = cpu_ms() - k; }
+      CHECK(vkWaitForFences(c->dev, 1, &c->fence, VK_TRUE, 20000000000ull));
+      if (!samples) { say("  نتيجة query فارغة"); return -1; }
+   }
+   vkDestroyQueryPool(c->dev, pool, NULL);
+   qsort(w, SAMPLES, sizeof(double), cmp_double);
+   qsort(u, SAMPLES, sizeof(double), cmp_double);
+   *wall = median_of(w, SAMPLES);
+   *cpu = median_of(u, SAMPLES);
+   return 0;
+}
+
+/* Command buffers that are created, submitted once and freed. */
+#define CHURN_BUFFERS 16
+#define CHURN_SAMPLES 10
+static int churn(ctx *c, double *ms) {
+   double v[CHURN_SAMPLES];
+   VkCommandBuffer keep = c->cmd;
+   for (int i = 0; i < CHURN_SAMPLES; i++) {
+      double t = now_ms();
+      VkCommandPoolCreateInfo pi = { .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+         .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = c->family };
+      VkCommandPool pool;
+      VkCommandBuffer cmd[CHURN_BUFFERS];
+      CHECK(vkCreateCommandPool(c->dev, &pi, NULL, &pool));
+      VkCommandBufferAllocateInfo ai = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+         .commandPool = pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = CHURN_BUFFERS };
+      CHECK(vkAllocateCommandBuffers(c->dev, &ai, cmd));
+      for (int n = 0; n < CHURN_BUFFERS; n++) {
+         c->cmd = cmd[n];
+         int err = begin(c);
+         if (!err) {
+            record_test(c, T_TINY);
+            err = vkEndCommandBuffer(c->cmd) != VK_SUCCESS;
+         }
+         c->cmd = keep;
+         if (err) return -1;
+      }
+      VkSubmitInfo si = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = CHURN_BUFFERS, .pCommandBuffers = cmd };
+      CHECK(vkResetFences(c->dev, 1, &c->fence));
+      double s = now_ms();
+      CHECK(vkQueueSubmit(c->queue, 1, &si, c->fence));
+      CHECK(vkWaitForFences(c->dev, 1, &c->fence, VK_TRUE, 20000000000ull));
+      double gpu = now_ms() - s;
+      vkDestroyCommandPool(c->dev, pool, NULL);
+      v[i] = now_ms() - t - gpu;
+   }
+   qsort(v, CHURN_SAMPLES, sizeof(double), cmp_double);
+   *ms = median_of(v, CHURN_SAMPLES);
+   return 0;
+}
+
 static float *compute_reference;
 
 static const char *p95_label(int t) { return t == T_COMPILE ? "p95 للواحد" : "p95"; }
@@ -852,6 +950,10 @@ static int run_once(ctx *c, result *res, int round, uint8_t **reference, int is_
       if (mhz) snprintf(clock, sizeof(clock), "  [GPU %u MHz]", mhz);
       say("  %s: %.2f ms (%s %.2f)%s", test_name[t], res->median[t][round], p95_label(t), res->p95[t][round], clock);
    }
+   if (query_wait(c, &res->query_ms[round], &res->query_cpu[round])) return -1;
+   if (churn(c, &res->churn_ms[round])) return -1;
+   say("  انتظار query: %.2f ms، منها %.2f ms شغل معالج — أوامر تُنشأ وتُحذف: %.2f ms",
+       res->query_ms[round], res->query_cpu[round], res->churn_ms[round]);
    if (round == 0) {
       res->subgroup = c->has_subgroup ? subgroup_check(c) : -1;
       run_checks(c, &res->checks);
@@ -973,6 +1075,16 @@ void bench_run(const bench_driver *drivers, int count, int rounds, int pause_s, 
             snprintf(clock, sizeof(clock), "  [تردد %u]", res[i].low_mhz[t]);
          say("  %s: %.2f (%s %.2f)%s%s", test_name[t], median_of(m, n), p95_label(t), median_of(p, n), vs, clock);
       }
+      double q[MAX_ROUNDS], u[MAX_ROUNDS], k[MAX_ROUNDS];
+      int qn = 0;
+      for (int r = 0; r < rounds; r++)
+         if (res[i].runs >> r & 1) {
+            q[qn] = res[i].query_ms[r];
+            u[qn] = res[i].query_cpu[r];
+            k[qn++] = res[i].churn_ms[r];
+         }
+      if (qn) say("  انتظار query: %.2f ms، منها %.2f ms شغل معالج — أوامر تُنشأ وتُحذف: %.2f ms",
+                  median_of(q, qn), median_of(u, qn), median_of(k, qn));
       if (res[i].checks.total)
          say("  فحص الصحة: %d/%d%s", res[i].checks.passed, res[i].checks.total, res[i].checks.text);
       say("  فحص subgroup: %s", res[i].subgroup == 1 ? "ناجح" : res[i].subgroup == 0 ? "فاشل" : "لم يُجرَ");

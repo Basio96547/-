@@ -55,12 +55,14 @@ public class MainActivity extends Activity {
 
     /**
      * The bundled Turnip drivers: label added to the name, environment variables
-     * and the asset holding the library. Ours comes first; only the full test
-     * uses the others, which are Mesa without patches and the community build.
+     * and the asset holding the library. Ours comes first; the speed and
+     * conformance tests use the others: our previous build, clean Mesa and the community
+     * build. An APK holds only some of them (WITH in build.sh).
      */
     private static final String[][] VARIANTS = {
         // the shader cache would hand one variant the shaders built by another
         {" (تعريفنا)", "MESA_SHADER_CACHE_DISABLE=true", "base"},
+        {" (تعريفنا السابق)", "MESA_SHADER_CACHE_DISABLE=true", "prev"},
         {" (Mesa نظيف)", "MESA_SHADER_CACHE_DISABLE=true", "clean"},
         {" (المجتمع)", "MESA_SHADER_CACHE_DISABLE=true", "banners"},
     };
@@ -76,7 +78,7 @@ public class MainActivity extends Activity {
         textures = button(root, "فحص الخامات", new View.OnClickListener() {
             public void onClick(View v) { startBench(TEXTURES); }
         });
-        full = button(root, "الاختبار الشامل النهائي (نحو 40 دقيقة)", new View.OnClickListener() {
+        full = button(root, "الاختبار الشامل", new View.OnClickListener() {
             public void onClick(View v) { startBench(FULL); }
         });
         start = button(root, "فحص السرعة فقط", new View.OnClickListener() {
@@ -273,7 +275,7 @@ public class MainActivity extends Activity {
                 }
                 // Mesa reads these options once per loaded library, so each
                 // variant gets its own copy of the file.
-                for (int v = 0; v < (mode == FULL || mode == TEXTURES ? VARIANTS.length : 1); v++) {
+                for (int v = 0; v < (mode == INSPECT || mode == CAPTURE ? 1 : VARIANTS.length); v++) {
                     File source = lib;
                     String name = driverName(d);
                     if (!VARIANTS[v][2].equals("base")) {
@@ -331,7 +333,7 @@ public class MainActivity extends Activity {
         }.start();
     }
 
-    /** The official Vulkan tests on the phone's driver, ours and Mesa without patches. */
+    /** The official Vulkan tests on the phone's driver, ours and the next one in VARIANTS. */
     private void conformance(String title, String list, ArrayList<String> names, ArrayList<String> paths) {
         try {
             File dir = new File(getFilesDir(), "cts");
