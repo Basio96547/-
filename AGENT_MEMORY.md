@@ -111,6 +111,7 @@
     - إضافة `/.github/workflows/build-android-apk.yml`: يترجم مكتبات `arm64-v8a` `.so` عبر NDK r27c (`ARMv8.7-A` بدون `SVE`، محاذاة `16KB`)، وينسخها إلى `android/app/src/main/jniLibs/arm64-v8a/`، ويبني الواجهة بـ `npx vite build --base=./` إلى `android/app/src/main/assets/www/`، ثم يبني **`app-debug.apk`** عبر Gradle 8.10.2 ويرفعه باسم **`AdrenoForge8E-SM8750-APK`** في تبويب Actions.
     - فحص الرايات الخطرة عبر `grep` على `android/`, `.github/`, `native/`, `src/`: نظيف (`CLEAN: zero stale unsafe flags`).
     - **إصلاح خطوة Setup Android SDK في GitHub Actions:** تم تحديد `packages: 'platform-tools build-tools;35.0.0 platforms;android-35 build-tools;34.0.0 platforms;android-34'` صراحة في كل من `.github/workflows/build-android-apk.yml` و `src/utils/apkExport.ts` لتفادي محاولة تثبيت حزمة `tools` القديمة المحذوفة من مستودعات Google وحل فشل خطوة الـ SDK.
+    - **حل سبب فشل مهمة (Cross-Compile Android ARM64 .so):** تبيّن أن خطوة فحص المحاذاة في `.github/workflows/build-native-so.yml` كانت تستدعي `readelf -l` بدون خيار `-W` العريض، مما كان يجعل مخرجات عناوين 64-بت تلتف على سطرين فتُفقد قيمة `0x4000` عند التمرير لـ `grep` ويعطي خطأ زائفاً. تم تصحيح الفحص باستخدام `readelf -W -l` وفحص `awk` الدقيق لكل مقاطع `LOAD` في كلا ملفي الـ Workflows، وفصل بناء Mesa Turnip المستقل في مهمة منفصلة حتى تكتمل ملفات `.so` وترفع في أقل من دقيقة.
 
 ---
 

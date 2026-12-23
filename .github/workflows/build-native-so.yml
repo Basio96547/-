@@ -8,7 +8,8 @@ on:
       build_turnip:
         description: 'Also build upstream Mesa Turnip libvulkan_freedreno.so (takes ~10-15 min)'
         required: false
-        default: 'true'
+        type: boolean
+        default: false
       mesa_ref:
         description: 'Mesa git branch or tag to build (e.g. main, mesa-25.1.0)'
         required: false
@@ -57,9 +58,9 @@ jobs:
           OBJDUMP="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
           for so in native/build/android-arm64/*.so; do
             echo "Checking ${so}..."
-            "${READELF}" -l "${so}" | grep -E "LOAD" | grep -q "0x4000" || {
+            "${READELF}" -W -l "${so}" | awk '$1=="LOAD" { if ($NF != "0x4000" && $NF != "0x10000" && $NF != "16384" && $NF != "65536") bad=1 } END { if (bad) exit 1 }' || {
               echo "ERROR: ${so} is NOT 16KB (0x4000) page-aligned!"
-              "${READELF}" -l "${so}"
+              "${READELF}" -W -l "${so}"
               exit 1
             }
             if "${OBJDUMP}" -d "${so}" | grep -qE "\b(ptrue|whilelt|whilelo|ld1w|st1w|fmla\s+z[0-9]|fadd\s+z[0-9]|mov\s+z[0-9])"; then
@@ -69,13 +70,39 @@ jobs:
           done
           echo "PASS: All native ARM64 .so libraries are 16KB-aligned and SVE-free."
 
+      - name: Write build summary
+        run: |
+          echo "### AdrenoForge 8E ARM64 Build Artifacts" >> "$GITHUB_STEP_SUMMARY"
+          ls -lh native/build/*.zip native/build/android-arm64/* >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload ICD Wrapper + Native .so ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: AdrenoForge8E-SM8750-ICD-Wrapper
+          path: native/build/AdrenoForge8E-SM8750-ICD-Wrapper.zip
+
+  mesa-turnip:
+    name: Build Upstream Mesa Turnip (Optional / Manual Dispatch)
+    if: ${{ github.event.inputs.build_turnip == 'true' }}
+    needs: host-tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Android NDK r27c
+        uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r27c
+          add-to-path: false
+
       - name: Build upstream Mesa Turnip libvulkan_freedreno.so
-        if: ${{ github.event.inputs.build_turnip == 'true' || github.event_name == 'push' }}
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
           MESA_REF: ${{ github.event.inputs.mesa_ref || 'main' }}
         run: |
-          sudo apt-get update && sudo apt-get install -y meson ninja-build python3-mako bison flex glslang-tools zip pkg-config
+          sudo apt-get update && sudo apt-get install -y meson ninja-build python3-mako python3-yaml bison flex glslang-tools zip pkg-config
           git clone --depth=1 --branch "${MESA_REF}" https://gitlab.freedesktop.org/mesa/mesa.git /tmp/mesa
           cat > /tmp/android-arm64.cross <<EOF
           [binaries]
@@ -110,11 +137,6 @@ jobs:
           test -f "${LIB_TURNIP}"
           "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "${LIB_TURNIP}"
 
-          # 1. Include Turnip inside the ICD Wrapper ZIP for dladdr chaining
-          cp "${LIB_TURNIP}" native/build/AdrenoForge8E-arm64-so/
-          (cd native/build/AdrenoForge8E-arm64-so && zip -9 -r ../AdrenoForge8E-SM8750-ICD-Wrapper.zip libvulkan_freedreno.so)
-
-          # 2. Also emit a direct raw Turnip ZIP for emulators requiring libvulkan_freedreno.so directly
           mkdir -p native/build/turnip-direct
           cp "${LIB_TURNIP}" native/build/turnip-direct/libvulkan_freedreno.so
           cat > native/build/turnip-direct/meta.json <<'METAEOF'
@@ -132,19 +154,7 @@ jobs:
           METAEOF
           (cd native/build/turnip-direct && zip -9 -r ../AdrenoForge8E-Turnip-Direct.zip .)
 
-      - name: Write build summary
-        run: |
-          echo "### AdrenoForge 8E ARM64 Build Artifacts" >> "$GITHUB_STEP_SUMMARY"
-          ls -lh native/build/*.zip native/build/android-arm64/* >> "$GITHUB_STEP_SUMMARY" || true
-
-      - name: Upload ICD Wrapper + Native .so ZIP
-        uses: actions/upload-artifact@v4
-        with:
-          name: AdrenoForge8E-SM8750-ICD-Wrapper
-          path: native/build/AdrenoForge8E-SM8750-ICD-Wrapper.zip
-
       - name: Upload Direct Mesa Turnip ZIP
-        if: ${{ github.event.inputs.build_turnip == 'true' || github.event_name == 'push' }}
         uses: actions/upload-artifact@v4
         with:
           name: AdrenoForge8E-Turnip-Direct

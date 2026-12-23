@@ -47,8 +47,9 @@ jobs:
           READELF="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           OBJDUMP="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
           for so in android/app/src/main/jniLibs/arm64-v8a/*.so; do
-            "${READELF}" -l "${so}" | grep -E "LOAD" | grep -q "0x4000" || {
+            "${READELF}" -W -l "${so}" | awk '$1=="LOAD" { if ($NF != "0x4000" && $NF != "0x10000" && $NF != "16384" && $NF != "65536") bad=1 } END { if (bad) exit 1 }' || {
               echo "ERROR: ${so} is NOT 16KB (0x4000) page-aligned!"
+              "${READELF}" -W -l "${so}"
               exit 1
             }
             if "${OBJDUMP}" -d "${so}" | grep -qE "\b(ptrue|whilelt|whilelo|ld1w|st1w|fmla\s+z[0-9]|fadd\s+z[0-9]|mov\s+z[0-9])"; then
