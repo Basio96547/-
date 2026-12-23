@@ -106,6 +106,11 @@
     - عند فتح `الحزم`: تمت إضافة `GET /api/artifacts` مرة واحدة فقط.
     - عند العودة إلى `العتاد`: صفر طلبات مكررة، وصفر أخطاء في وحدة التحكم، ومحاذاة صفوف `.so` مضبوطة (`r4-export.png`).
 
+  - **إضافة مشروع Android الفعلي وملف بناء APK على GitHub Actions — 2026-12-22:**
+    - إنشاء مجلد `/android/` الكامل من `src/utils/apkExport.ts` (`MainActivity.kt` بجسر `AdrenoNativeBridge`، `AndroidManifest.xml`, `build.gradle.kts`, `settings.gradle.kts`, `gradle.properties`, موارد الأيقونة والألوان، وملفات `assets/driver/`).
+    - إضافة `/.github/workflows/build-android-apk.yml`: يترجم مكتبات `arm64-v8a` `.so` عبر NDK r27c (`ARMv8.7-A` بدون `SVE`، محاذاة `16KB`)، وينسخها إلى `android/app/src/main/jniLibs/arm64-v8a/`، ويبني الواجهة بـ `npx vite build --base=./` إلى `android/app/src/main/assets/www/`، ثم يبني **`app-debug.apk`** عبر Gradle 8.10.2 ويرفعه باسم **`AdrenoForge8E-SM8750-APK`** في تبويب Actions.
+    - فحص الرايات الخطرة عبر `grep` على `android/`, `.github/`, `native/`, `src/`: نظيف (`CLEAN: zero stale unsafe flags`).
+
 ---
 
 ## 5. قائمة الملاحظات والقرارات المهمة
@@ -113,4 +118,5 @@
 - حافظ دائماً على استخدام `execFile` في `server.ts` بدون `exec` أو string interpolation في الأوامر.
 - حافظ على `native/build/linux/adrenoforge_cli` مبنياً لأن `server.ts` يستدعيه مباشرة.
 - حافظ على وضع `on_demand` في `vulkan_icd_shim.c` و `src/App.tsx` (بدون `constructor` ثقيل أو `setInterval`).
+- `build-android-apk.yml` يبني ملف APK تلقائياً عند كل push إلى `main`/`master`، و`build-native-so.yml` يبني ملفات `.so` وMesa Turnip.
 - أي مهمة مستقبلية: اقرأ هذا الملف أولاً (`AGENT_MEMORY.md`) وأضف له سطراً جديداً عند إكمالها.

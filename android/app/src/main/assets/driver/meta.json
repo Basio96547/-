@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "name": "Adreno 830 القياسي المتوازن",
+  "description": "توازن هندسي مثالي بين استقرار الإطارات والحرارة للاستخدام اليومي والألعاب الأصلية. | Turnip turnip_a8xx_exp · ubwc_v5 · LRZ:full_fast_clear · Max 960MHz",
+  "author": "AdrenoForge Lab",
+  "packageVersion": "1",
+  "vendor": "Qualcomm Technologies",
+  "driverVersion": "800.14.0",
+  "minApi": 31,
+  "libraryName": "vulkan.ad0830.so",
+  "targetChipset": "SM8750-AB / Adreno 830",
+  "adrenoForgeMeta": {
+    "backend": "qualcomm_v800",
+    "gpuMaxClkMhz": 960,
+    "gpuMinClkMhz": 320,
+    "tdpLimitWatts": 7.2,
+    "thermalCeilingC": 46,
+    "ubwcEnabled": true,
+    "dxvkStack": "none",
+    "vulkanExtensions": [
+      "VK_KHR_shader_float16_int8",
+      "VK_KHR_dynamic_rendering",
+      "VK_KHR_push_descriptor",
+      "VK_EXT_graphics_pipeline_library",
+      "VK_EXT_depth_clip_enable"
+    ],
+    "tuDebugFlags": [
+      "noconform",
+      "gmem"
+    ],
+    "turnip": {
+      "mesaBranch": "turnip_a8xx_exp",
+      "ndkVersion": "r27c",
+      "ltoBuild": true,
+      "marchTune": "armv8.7-a+fp16+bf16+i8mm+dotprod+crypto",
+      "lrzMode": "full_fast_clear",
+      "descriptorMode": "descriptor_buffer",
+      "ubwcVersion": "ubwc_v5",
+      "sliceStrategy": "auto_sliced",
+      "vrsTier": "tier2_auto",
+      "concurrentBinning": true,
+      "highPriorityQueue": true,
+      "compilerThreads": 8,
+      "ir3PreambleOpt": true,
+      "ir3UboPushOpt": true,
+      "ir3Fp16Promotion": true,
+      "ir3BindlessTex": true,
+      "tuBreadcrumbs": false,
+      "shaderCacheMaxGb": 4,
+      "dxvkInvariantPosition": true,
+      "ir3DebugFlags": [],
+      "fdDevFeatures": [
+        "enable_tp_ubwc_flag_hint",
+        "has_hw_multiview",
+        "has_fs_tex_prefetch",
+        "has_sampler_astc_decode_mode",
+        "has_lrz_dir_tracking",
+        "has_z24uint_s8uint",
+        "has_8bit_ubo"
+      ],
+      "mesaPatchNotes": "تحسين تخطيط شرائح GMEM الثلاث ومطابقة UBWC v5 وLRZ Dir Tracking لـ Adreno 830."
+    },
+    "hetero": {
+      "physicsTarget": "cpu_prime_perf",
+      "physicsThreads": 8,
+      "physicsAffinityMask": "0xFF",
+      "gpuRenderIsolation": true,
+      "npuUpscaling": true,
+      "npuFrameAssist": true,
+      "npuShaderPrefetch": true,
+      "npuAudioSpatial": true,
+      "npuThermalGovernor": true,
+      "npuPrecision": "mixed_int8_fp16"
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "appId": "com.adrenoforge.elite",
+  "appName": "AdrenoForge 8E",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "backgroundColor": "#0B1018"
+  }
+}
