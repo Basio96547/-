@@ -32,8 +32,8 @@ public class MainActivity extends Activity {
     static { System.loadLibrary("bench"); }
 
     private static final int PICK_ZIP = 1;
-    private static final int ROUNDS = 3;
-    private static final int PAUSE_SECONDS = 20;
+    private static final int ROUNDS = 2;
+    private static final int PAUSE_SECONDS = 5;
 
     private TextView out;
     private ScrollView scroll;
