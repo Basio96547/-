@@ -47,9 +47,9 @@ public class MainActivity extends Activity {
     /** Settings tried on the bundled driver: label and environment variable. */
     private static final String[][] VARIANTS = {
         {"", null},
+        {" | بلا scalar ALU", "FD_DEV_FEATURES=has_scalar_alu=0"},
+        {" | بلا scalar predicates", "FD_DEV_FEATURES=has_scalar_predicates=0"},
         {" | nolrz", "TU_DEBUG=nolrz"},
-        {" | noubwc", "TU_DEBUG=noubwc"},
-        {" | computeroundrobin", "TU_DEBUG=computeroundrobin"},
     };
 
     @Override

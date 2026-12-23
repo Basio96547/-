@@ -63,6 +63,7 @@ typedef struct {
    double median[T_COUNT][MAX_ROUNDS], p95[T_COUNT][MAX_ROUNDS];
    int runs, failed;
    int subgroup;      /* 1 pass, 0 fail, -1 unsupported */
+   double compute_diff; /* largest relative difference of compute output; -1 unknown */
    double image_diff; /* % of pixels differing from the first driver; -1 unknown */
 } result;
 
@@ -529,6 +530,8 @@ static int compile_test(ctx *c, double *ms, double *p95) {
    return 0;
 }
 
+static float *compute_reference;
+
 static int subgroup_check(ctx *c) {
    memset(c->ssbo_map, 0, 128 * 4);
    if (begin(c)) return 0;
@@ -537,6 +540,39 @@ static int subgroup_check(ctx *c) {
    uint32_t sum = 0;
    for (int i = 0; i < 128; i++) sum += c->ssbo_map[i];
    return sum == 128 * 129 / 2;
+}
+
+/* Both compute shaders must produce what the first driver produced. Keeps the
+ * first driver's values, returns the largest relative difference for others. */
+static double compute_check(ctx *c, float **reference, int is_reference) {
+   enum { N = 65536 };
+   double worst = 0;
+   if (is_reference) {
+      free(*reference);
+      *reference = malloc(2 * N * sizeof(float));
+   }
+   if (!*reference) return -1;
+   for (int s = 0; s < 2; s++) {
+      memset(c->ssbo_map, 0, N * sizeof(float));
+      if (begin(c)) return -1;
+      record_test(c, s ? T_ALU_UNROLLED : T_ALU);
+      if (submit(c, NULL)) return -1;
+      const float *v = (const float *)c->ssbo_map;
+      float *ref = *reference + s * N;
+      if (is_reference) {
+         memcpy(ref, v, N * sizeof(float));
+         continue;
+      }
+      for (int i = 0; i < N; i++) {
+         double base = ref[i] < 0 ? -ref[i] : ref[i];
+         double d = (double)v[i] - ref[i];
+         if (d < 0) d = -d;
+         d /= base > 1e-6 ? base : 1e-6;
+         if (d != d) d = 1e9; /* NaN */
+         if (d > worst) worst = d;
+      }
+   }
+   return worst;
 }
 
 /* Renders one deterministic frame and copies it into *out (malloc'ed). */
@@ -614,6 +650,7 @@ static int run_once(ctx *c, result *res, int round, uint8_t **reference, int is_
    }
    if (round == 0) {
       res->subgroup = c->has_subgroup ? subgroup_check(c) : -1;
+      res->compute_diff = compute_check(c, &compute_reference, is_reference);
       uint8_t *img = NULL;
       if (capture(c, &img)) return -1;
       if (is_reference) {
@@ -653,7 +690,9 @@ void bench_run(const bench_driver *drivers, int count, int rounds, int pause_s, 
    PFN_vkGetInstanceProcAddr gipa[BENCH_MAX_DRIVERS] = { 0 };
    uint8_t *reference = NULL;
    memset(res, 0, sizeof(res));
-   for (int i = 0; i < count; i++) res[i].image_diff = res[i].subgroup = -1;
+   for (int i = 0; i < count; i++) res[i].image_diff = res[i].compute_diff = res[i].subgroup = -1;
+   free(compute_reference);
+   compute_reference = NULL;
    report_chip_id();
 
    for (int r = 0; r < rounds; r++) {
@@ -708,6 +747,8 @@ void bench_run(const bench_driver *drivers, int count, int rounds, int pause_s, 
          say("  %s: %.2f (p95 %.2f)%s", test_name[t], median_of(m, n), median_of(p, n), vs);
       }
       say("  فحص subgroup: %s", res[i].subgroup == 1 ? "ناجح" : res[i].subgroup == 0 ? "فاشل" : "لم يُجرَ");
+      if (i && res[i].compute_diff >= 0)
+         say("  أكبر فرق في ناتج compute عن الأول: %.6f%%", res[i].compute_diff * 100);
       if (i && res[i].image_diff >= 0) say("  اختلاف الصورة عن الأول: %.3f%% من البكسلات", res[i].image_diff);
    }
 }
