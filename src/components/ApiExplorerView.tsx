@@ -1,6 +1,8 @@
 import { Play } from 'lucide-react';
 import { useState } from 'react';
 import type { TunableConfig } from '../types/api';
+import { apiRequest } from '../utils/apiClient';
+import { nativeBridge } from '../utils/native';
 
 interface ApiExplorerViewProps {
   config: TunableConfig;
@@ -35,15 +37,10 @@ export function ApiExplorerView({ config }: ApiExplorerViewProps) {
     setResponseText('');
     const t0 = performance.now();
     try {
-      const res = await fetch(ep.path, {
-        method: ep.method,
-        headers: ep.body ? { 'Content-Type': 'application/json' } : undefined,
-        body: ep.body ? JSON.stringify(ep.body()) : undefined,
-      });
-      const data = await res.json();
+      const res = await apiRequest(ep.method, ep.path, ep.body?.());
       const ms = Math.round(performance.now() - t0);
       setStatusLine(`HTTP ${res.status} · ${ms} ms`);
-      setResponseText(JSON.stringify(data, null, 2));
+      setResponseText(JSON.stringify(res.data, null, 2));
     } catch (err) {
       setStatusLine('Error');
       setResponseText(String(err));
@@ -62,9 +59,12 @@ export function ApiExplorerView({ config }: ApiExplorerViewProps) {
   return (
     <div className="space-y-8">
       <section className="space-y-2 border-b border-white/10 pb-6">
-        <h1 className="text-2xl font-bold text-[#F1F5F9]">الواجهة البرمجية REST و ABI بلغة C11</h1>
+        <h1 className="text-2xl font-bold text-[#F1F5F9]">الواجهة البرمجية و ABI بلغة C11</h1>
         <p className="text-sm text-[#94A3B8] max-w-2xl leading-relaxed">
-          جميع المسارات التالية حقيقية وتنفّذ ثنائيات <span className="font-mono text-[#CBD5E1]" dir="ltr">adrenoforge_cli</span> المبنية من الكود المصدري داخل <span className="font-mono" dir="ltr">/native</span> دون أي محاكاة أو بيانات وهمية.
+          {nativeBridge()
+            ? 'داخل التطبيق لا يوجد خادم: هذه المسارات تشغّل أداة C على هاتفك مباشرة. '
+            : ''}
+          جميع المسارات التالية تنفّذ ثنائيات <span className="font-mono text-[#CBD5E1]" dir="ltr">adrenoforge_cli</span> المبنية من الكود المصدري داخل <span className="font-mono" dir="ltr">/native</span> (نِسب التحميل في الخطة تقديرية).
         </p>
       </section>
 
@@ -106,9 +106,11 @@ export function ApiExplorerView({ config }: ApiExplorerViewProps) {
             </span>
           </div>
 
-          <pre className="font-mono text-[11px] text-[#94A3B8] bg-[#0A0F18] rounded-lg p-3 overflow-x-auto" dir="ltr">
-            {curlSnippet}
-          </pre>
+          {!nativeBridge() && (
+            <pre className="font-mono text-[11px] text-[#94A3B8] bg-[#0A0F18] rounded-lg p-3 overflow-x-auto" dir="ltr">
+              {curlSnippet}
+            </pre>
+          )}
 
           <pre
             className="flex-1 min-h-[260px] max-h-[420px] font-mono text-xs text-[#E6EDF3] bg-[#0A0F18] rounded-lg p-4 overflow-auto leading-relaxed"

@@ -1,9 +1,8 @@
 import { Download } from 'lucide-react';
-import { DEFAULT_STOCK_PROFILE } from '../data/presets';
 import type { ArtifactItem, PlanResponse, TunableConfig } from '../types/api';
-import { triggerBytesDownload, triggerTextDownload } from '../types/api';
-import { generateApkProjectFiles } from '../utils/apkExport';
-import { buildZipBytes } from '../utils/driverExport';
+import { triggerTextDownload } from '../types/api';
+import { apiRequest } from '../utils/apiClient';
+import { nativeBridge } from '../utils/native';
 import type { NspLibraryItem } from '../utils/nspParser';
 import { formatBytes } from '../utils/nspParser';
 
@@ -13,6 +12,7 @@ interface ExportViewProps {
   artifacts: ArtifactItem[];
   nspGames: NspLibraryItem[];
   onExportApk: () => void;
+  onToast: (message: string) => void;
 }
 
 export function ExportView({
@@ -21,7 +21,17 @@ export function ExportView({
   artifacts,
   nspGames,
   onExportApk,
+  onToast,
 }: ExportViewProps) {
+  const onDevice = !!nativeBridge();
+  const save = (name: string, content: string) => {
+    onToast(
+      triggerTextDownload(name, content)
+        ? `تم حفظ ${name} في مجلد التنزيلات.`
+        : `تعذر حفظ ${name}.`
+    );
+  };
+
   const downloadConf = () => {
     const text =
       plan?.confText ??
@@ -29,47 +39,30 @@ export function ExportView({
         .filter(([k]) => k !== 'app')
         .map(([k, v]) => `${k}=${typeof v === 'boolean' ? (v ? 1 : 0) : v}`)
         .join('\n') + '\n';
-    triggerTextDownload('adrenoforge.conf', text);
+    save('adrenoforge.conf', text);
   };
 
   const downloadTuneScript = async () => {
-    const res = await fetch('/api/tune-script', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(config),
-    });
-    const data = await res.json();
-    if (data.ok && data.script) {
-      triggerTextDownload('tune-sm8750.sh', data.script + '\n');
+    try {
+      const { data } = await apiRequest('POST', '/api/tune-script', config);
+      if (!data.ok || !data.script) throw new Error(data.error);
+      save('tune-sm8750.sh', data.script + '\n');
+    } catch {
+      onToast('تعذر توليد سكربت الضبط.');
     }
   };
 
-  const downloadEnvScript = () => {
-    const lines = Object.entries(plan?.env ?? {}).map(([k, v]) => `export ${k}="${v}"`);
-    triggerTextDownload('turnip-8elite.env.sh', '#!/system/bin/sh\n' + lines.join('\n') + '\n');
-  };
-
-  const downloadCustomApkZip = () => {
-    const files = generateApkProjectFiles(
-      {
-        ...DEFAULT_STOCK_PROFILE,
-        gpuMaxClkMhz: config.max_clk,
-        gpuMinClkMhz: config.min_clk,
-        tdpLimitWatts: config.tdp,
-        coolingMode:
-          config.cooling === 'tec'
-            ? 'tec_peltier'
-            : config.cooling === 'fan'
-            ? 'air_fan'
-            : 'passive',
-      },
-      nspGames
-    );
-    const bytes = buildZipBytes(
-      files.map((f) => ({ name: f.filename, content: f.content }))
-    );
-    triggerBytesDownload('AdrenoForge8E-APK-Project.zip', bytes);
-    onExportApk();
+  const downloadEnvScript = async () => {
+    try {
+      const { data } = await apiRequest('POST', '/api/plan', config);
+      const lines = Object.entries((data.env ?? {}) as Record<string, string>).map(
+        ([k, v]) => `export ${k}="${v}"`
+      );
+      if (!data.ok || lines.length === 0) throw new Error(data.error);
+      save('turnip-8elite.env.sh', '#!/system/bin/sh\n' + lines.join('\n') + '\n');
+    } catch {
+      onToast('تعذر توليد متغيرات Turnip.');
+    }
   };
 
   return (
@@ -84,7 +77,7 @@ export function ExportView({
       <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <button
           type="button"
-          onClick={downloadCustomApkZip}
+          onClick={onExportApk}
           className="text-right rounded-xl border border-[#3B82F6]/50 bg-[#172554]/40 hover:bg-[#172554]/60 p-5 space-y-2 transition-colors cursor-pointer"
         >
           <div className="flex items-center justify-between text-[#93C5FD]">
@@ -147,10 +140,12 @@ export function ExportView({
 
       <section className="rounded-xl border border-white/10 bg-[#111722] p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-semibold text-[#F1F5F9]">المكتبات الثنائية المبنية على الخادم (Linux Host)</h2>
-          <span className="text-xs text-[#94A3B8]">
-            لنسخة Android <span dir="ltr">arm64-v8a</span> تُبنى تلقائياً عبر GitHub Actions
-          </span>
+          <h2 className="text-base font-semibold text-[#F1F5F9]">{onDevice ? 'المكتبات المضمّنة في التطبيق (arm64-v8a)' : 'المكتبات الثنائية المبنية على الخادم (Linux Host)'}</h2>
+          {!onDevice && (
+            <span className="text-xs text-[#94A3B8]">
+              لنسخة Android <span dir="ltr">arm64-v8a</span> تُبنى تلقائياً عبر GitHub Actions
+            </span>
+          )}
         </div>
 
         <div className="divide-y divide-white/5 text-xs">
@@ -166,13 +161,13 @@ export function ExportView({
                 <span className="font-mono tabular-nums text-[#94A3B8]" dir="ltr">
                   {formatBytes(item.sizeBytes)}
                 </span>
-                <a
+                {item.downloadUrl && <a
                   href={item.downloadUrl}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/15 bg-[#161F2E] text-[#E6EDF3] hover:bg-[#1E2A3E] transition-colors whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>تنزيل</span>
-                </a>
+                </a>}
               </div>
             </div>
           ))}

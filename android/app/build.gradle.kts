@@ -21,7 +21,8 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = false
+            // The CLI ships as libadrenoforge_cli.so and must be extracted to be executed.
+            useLegacyPackaging = true
         }
     }
 

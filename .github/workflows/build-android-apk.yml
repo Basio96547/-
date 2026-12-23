@@ -39,6 +39,7 @@ jobs:
           ./native/build-so-android.sh
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
           cp native/build/android-arm64/*.so android/app/src/main/jniLibs/arm64-v8a/
+          cp native/build/android-arm64/adrenoforge_cli android/app/src/main/jniLibs/arm64-v8a/libadrenoforge_cli.so
 
       - name: Verify embedded .so 16KB alignment & zero SVE instructions
         env:
