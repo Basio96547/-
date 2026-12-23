@@ -47,12 +47,8 @@ public class MainActivity extends Activity {
     /** Settings tried on the bundled driver: label and environment variable. */
     private static final String[][] VARIANTS = {
         {"", null},
-        {" | السلوك الأصلي", "FD_DEV_FEATURES=has_scalar_predicates=1"},
-        {" | tune_small", "TU_AUTOTUNE_FLAGS=tune_small"},
-        {" | tune_small,big_gmem", "TU_AUTOTUNE_FLAGS=tune_small,big_gmem"},
-        {" | gmem", "TU_DEBUG=gmem"},
-        {" | nolrz", "TU_DEBUG=nolrz"},
-        {" | بلا tex prefetch", "FD_DEV_FEATURES=has_fs_tex_prefetch=0"},
+        {" | الأصلي", "FD_DEV_FEATURES=has_scalar_predicates=1;TU_AUTOTUNE_FLAGS=none"},
+        {" | profiled", "TU_AUTOTUNE_ALGO=profiled"},
     };
 
     @Override

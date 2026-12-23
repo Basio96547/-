@@ -66,15 +66,16 @@
 INSTANCE_FUNCS(DECL)
 DEVICE_FUNCS(DECL)
 
-enum { T_ALU, T_ALU_UNROLLED, T_ALU_BODY, T_FRAG_LOOP, T_TEX, T_FILL, T_GEOM, T_FILL_DRAWS, T_GEOM_DRAWS, T_PASSES, T_COMPILE, T_COUNT };
+enum { T_ALU, T_ALU_UNROLLED, T_ALU_BODY, T_FRAG_LOOP, T_TEX, T_FILL, T_GEOM, T_FILL_DRAWS, T_GEOM_DRAWS, T_PASSES, T_POST, T_TINY, T_COMPILE, T_COUNT };
 static const char *const test_name[T_COUNT] = {
    "حساب compute", "حساب بلا حلقة", "حساب بحلقة جسمها كبير", "حلقة في شيدر رسم", "خامات (texture)", "تعبئة وشفافية", "هندسة وعمق",
-   "تعبئة (64 أمر رسم)", "هندسة (64 أمر رسم)", "64 render pass", "ترجمة 48 pipeline"
+   "تعبئة (64 أمر رسم)", "هندسة (64 أمر رسم)", "64 render pass", "32 تمرير بعد المعالجة", "64 تمرير صغير", "ترجمة 48 pipeline"
 };
 #define SAMPLES 30
+#define WARMUP_MS 300
 #define MAX_ROUNDS 5
 #define TEX_SIZE 2048
-#define FRAMES 3
+#define FRAMES 4
 #define CHECK_WORDS 65536
 
 /* Result of the correctness checks (checks.h). The text is large enough for
@@ -614,6 +615,22 @@ static void record_test(ctx *c, int test) {
       for (int i = 0; i < 64; i++)
          vkCmdDraw(c->cmd, verts, 1, test == T_FILL_DRAWS ? 0 : i * verts, 0);
       vkCmdEndRenderPass(c->cmd);
+   } else if (test == T_POST) {
+      /* Light one-draw passes over the whole frame, as in post-processing. */
+      for (int i = 0; i < 32; i++) {
+         start_pass(c, i ? c->load_pass : c->clear_pass);
+         vkCmdBindPipeline(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->tex_pipe);
+         vkCmdBindDescriptorSets(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->layout, 0, 1, &c->set, 0, NULL);
+         vkCmdDraw(c->cmd, 3, 1, 0, 0);
+         vkCmdEndRenderPass(c->cmd);
+      }
+   } else if (test == T_TINY) {
+      for (int i = 0; i < 64; i++) {
+         start_pass(c, i ? c->load_pass : c->clear_pass);
+         vkCmdBindPipeline(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->geom);
+         vkCmdDraw(c->cmd, 30, 1, i * 30, 0);
+         vkCmdEndRenderPass(c->cmd);
+      }
    } else {
       for (int i = 0; i < 64; i++) {
          start_pass(c, i ? c->load_pass : c->clear_pass);
@@ -754,13 +771,15 @@ static int run_once(ctx *c, result *res, int round, uint8_t **reference, int is_
          if (compile_test(c, &res->median[t][round], &res->p95[t][round])) return -1;
       } else {
          double ms[SAMPLES];
-         /* The autotuner learns from earlier submissions, hence the warm-up. */
-         for (int i = -10; i < SAMPLES; i++) {
+         /* The autotuner learns from earlier submissions, and the GPU clock only
+          * rises under load, hence at least 10 runs and 300 ms of warm-up. */
+         double start = now_ms();
+         for (int i = 0, n = 0; n < SAMPLES; i++) {
             double v;
             if (begin(c)) return -1;
             record_test(c, t);
             if (submit(c, &v)) return -1;
-            if (i >= 0) ms[i] = v;
+            if (i >= 10 && now_ms() - start >= WARMUP_MS) ms[n++] = v;
          }
          qsort(ms, SAMPLES, sizeof(double), cmp_double);
          res->median[t][round] = median_of(ms, SAMPLES);
@@ -777,7 +796,7 @@ static int run_once(ctx *c, result *res, int round, uint8_t **reference, int is_
       run_checks(c, &res->checks);
       say("  فحص الصحة: %d/%d%s", res->checks.passed, res->checks.total, res->checks.text);
       res->compute_diff = compute_check(c, &compute_reference, is_reference);
-      static const int frame[FRAMES] = { T_GEOM, T_FRAG_LOOP, T_TEX };
+      static const int frame[FRAMES] = { T_GEOM, T_FRAG_LOOP, T_TEX, T_POST };
       for (int f = 0; f < FRAMES; f++) {
          uint8_t *img = NULL;
          if (capture(c, frame[f], &img)) return -1;
@@ -802,13 +821,22 @@ static int run_once(ctx *c, result *res, int round, uint8_t **reference, int is_
 }
 
 static void set_driver_env(const char *env, int on) {
-   const char *eq = env ? strchr(env, '=') : NULL;
-   char name[64];
-   if (!eq || (size_t)(eq - env) >= sizeof(name)) return;
-   memcpy(name, env, eq - env);
-   name[eq - env] = 0;
-   if (on) setenv(name, eq + 1, 1);
-   else unsetenv(name);
+   while (env && *env) {
+      const char *end = strchr(env, ';');
+      size_t len = end ? (size_t)(end - env) : strlen(env);
+      char pair[256];
+      if (len < sizeof(pair)) {
+         memcpy(pair, env, len);
+         pair[len] = 0;
+         char *eq = strchr(pair, '=');
+         if (eq) {
+            *eq = 0;
+            if (on) setenv(pair, eq + 1, 1);
+            else unsetenv(pair);
+         }
+      }
+      env = end ? end + 1 : NULL;
+   }
 }
 
 void bench_run(const bench_driver *drivers, int count, int rounds, int pause_s, float scale,

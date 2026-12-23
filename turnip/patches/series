@@ -1,1 +1,2 @@
 0001-freedreno-a830-don-t-use-scalar-predicates.patch
+0002-tu-autotune-tune-small-render-passes-on-A8XX-by-defa.patch
