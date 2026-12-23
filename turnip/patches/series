@@ -6,3 +6,4 @@
 0006-ir3-tu-survive-compute-shaders-that-ask-for-more-tha.patch
 0007-ir3-Sanitize-cube-map-directions-on-A8XX.patch
 0008-tu-kgsl-Fetch-A8XX-command-streams-through-a-virtual.patch
+0009-tu-back-off-instead-of-busy-spinning-in-query-result.patch
