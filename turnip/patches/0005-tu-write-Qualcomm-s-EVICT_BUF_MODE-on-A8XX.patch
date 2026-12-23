@@ -1,0 +1,50 @@
+From 2e21298278d9521057a18ef17232a53dc1963df6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 05:32:45 +0000
+Subject: [PATCH 5/5] tu: write Qualcomm's EVICT_BUF_MODE on A8XX
+
+SP_PS_CNTL_1 carries 3 in Qualcomm's command stream and 1 in Turnip's.
+TU_EVICT_MODE=1 restores it.
+---
+ src/freedreno/vulkan/tu_shader.cc | 11 ++++++++++-
+ 1 file changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index c383d49..0d7b33e 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -3,6 +3,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include "util/u_debug.h"
+ #include "tu_shader.h"
+ 
+ #include <initializer_list>
+@@ -2604,6 +2605,14 @@ tu6_tex_opc_to_prefetch_cmd(opc_t tex_opc)
+    }
+ }
+ 
++/* Qualcomm's driver writes 3 on a830. The values are not documented. */
++static uint32_t
++a8xx_evict_buf_mode(void)
++{
++   static const uint32_t mode = debug_get_num_option("TU_EVICT_MODE", 3);
++   return mode;
++}
++
+ template <chip CHIP>
+ static void
+ tu6_emit_fs_inputs(struct tu_cs *cs, const struct ir3_shader_variant *fs)
+@@ -2708,7 +2717,7 @@ tu6_emit_fs_inputs(struct tu_cs *cs, const struct ir3_shader_variant *fs)
+       tu_cs_emit_regs(cs, SP_PS_CNTL_1(CHIP,
+          .sysval_regs_count = sysval_regs,
+          .defer_wave_alloc_dis = true,
+-         .evict_buf_mode = 1,
++         .evict_buf_mode = CHIP >= A8XX ? a8xx_evict_buf_mode() : 1,
+          .wave_pair_mode = cs->device->physical_device->info->props.has_fs_wave_pair_mode
+                               ? A8XX_WAVE_PAIR_ENABLE
+                               : A8XX_WAVE_PAIR_DISABLE,
+-- 
+2.43.0
+

@@ -51,9 +51,14 @@ public class MainActivity extends Activity {
 
     /** Settings tried on the bundled driver: label and environment variable. */
     private static final String[][] VARIANTS = {
-        {"", null},
-        {" | الأصلي", "FD_DEV_FEATURES=has_scalar_predicates=1;TU_AUTOTUNE_FLAGS=none"},
-        {" | profiled", "TU_AUTOTUNE_ALGO=profiled"},
+        // the shader cache would hand one variant the shaders built by another
+        {"", "MESA_SHADER_CACHE_DISABLE=true"},
+        {" | بلا فك الحلقات", "MESA_SHADER_CACHE_DISABLE=true;IR3_UNROLL=32"},
+        {" | خامتان مسبقًا", "MESA_SHADER_CACHE_DISABLE=true;IR3_PREFETCH_ALL=false"},
+        {" | evict 1", "MESA_SHADER_CACHE_DISABLE=true;TU_EVICT_MODE=1"},
+        {" | nolrz", "MESA_SHADER_CACHE_DISABLE=true;TU_DEBUG=nolrz"},
+        {" | الأصلي", "MESA_SHADER_CACHE_DISABLE=true;FD_DEV_FEATURES=has_scalar_predicates=1;"
+                + "TU_AUTOTUNE_FLAGS=none;IR3_UNROLL=32;IR3_PREFETCH_ALL=false;TU_EVICT_MODE=1"},
     };
 
     @Override

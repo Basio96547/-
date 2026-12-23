@@ -1,0 +1,39 @@
+From 6cf6dd9d2102233384fa09b31e989f560b718e5a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 05:32:44 +0000
+Subject: [PATCH 3/5] ir3: unroll loops of up to 64 iterations on A8XX
+
+The command stream captured from Qualcomm's driver on a830 has a 64
+iteration fragment shader loop fully unrolled; Turnip kept the loop, which
+takes 1.77 ms against 0.85 ms on the phone. IR3_UNROLL=32 restores it.
+---
+ src/freedreno/ir3/ir3_compiler.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/src/freedreno/ir3/ir3_compiler.c b/src/freedreno/ir3/ir3_compiler.c
+index b0a0be9..59bcbef 100644
+--- a/src/freedreno/ir3/ir3_compiler.c
++++ b/src/freedreno/ir3/ir3_compiler.c
+@@ -7,6 +7,7 @@
+  */
+ 
+ #include "util/u_call_once.h"
++#include "util/u_debug.h"
+ #include "util/ralloc.h"
+ 
+ #include "freedreno_dev_info.h"
+@@ -448,6 +449,11 @@ ir3_compiler_create(struct fd_device *dev, const struct fd_dev_id *dev_id,
+    if (dev_info->props.has_mad32_bf16)
+       compiler->nir_options.has_bffmad_mixed_ir3 = true;
+ 
++   /* Qualcomm's compiler fully unrolls a 64 iteration loop on a830. */
++   if (compiler->gen >= 8)
++      compiler->nir_options.max_unroll_iterations =
++         debug_get_num_option("IR3_UNROLL", 64);
++
+    if (compiler->gen >= 5) {
+       /* keep in sync with vk_properties */
+       compiler->nir_options.max_workgroup_count[0] =
+-- 
+2.43.0
+
