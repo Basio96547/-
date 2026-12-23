@@ -143,7 +143,7 @@ predicates: حلقة شيدر الرسم 4.70←1.42 (0.83). حلقة بجسم �
 
 ## التقاط أوامر الدرايفر (التطبيق 2.4)
 زر «التقط أوامر Qualcomm»: يعترض `ioctl` لمكتبات gsl/adreno/freedreno داخل العملية (`jni/capture.c`)، ويكتب
-`qcom-*.rd` و`turnip-*.rd` (passes, loop, texture, geometry) في zip بمجلد التنزيلات.
+`qcom-*.rd` و`turnip-*.rd` (loop, passes, post, geometry64: الحالات التي ما زال Turnip أبطأ فيها) في zip بمجلد التنزيلات.
 الفك: `ninja -C ~/turnip-work/build-host` بعد `meson configure -Dtools=freedreno,drm-shim`، ثم
 `RNN_PATH=~/turnip-work/src/src/freedreno/registers cffdump file.rd`.
 جُرّب هنا: كاتب الملف (يقرؤه cffdump) واعتراض ioctl على libvulkan_freedreno. **لم يُجرَّب** مع KGSL على الهاتف.
@@ -152,3 +152,10 @@ predicates: حلقة شيدر الرسم 4.70←1.42 (0.83). حلقة بجسم �
   السبب من سورس النواة (LineageOS/android_kernel_qcom_sm8750-modules، `kgsl.c`): `kgsl_mmap` يصفّر
   `vma->vm_pgoff`، فلا يدل `/proc/self/maps` على رقم المخزن، و`GPUOBJ_INFO` لا يعيد عنوان المعالج المركزي.
   2.4 يعدّ المخازن برقمها ويربط كلًا منها ربطًا ثانيًا (مخازن SVM تُقرأ من عنوانها). ملف `.rd.txt` يسرد كل مخزن.
+
+## نتائج 2.4 على الهاتف (3 جولات، ms، وسيط)
+الافتراضي المعدَّل مقابل Qualcomm: حلقة compute 10.70/16.58 (900MHz)، بلا حلقة 3.04/3.49، جسم كبير 5.28/6.99،
+تعبئة 5.86/7.83، هندسة وعمق 3.25/8.46، ترجمة 48 pipeline 81.8/118.4.
+ما زال أبطأ: حلقة شيدر رسم 1.89/0.93، هندسة 64 أمر 3.63/2.68، 64 render pass 6.81/4.33، 32 تمرير معالجة 77.6/62.2.
+`tune_small` لا يبطئ مقابل «الأصلي»: 32 تمرير 77.59/77.33، 64 تمرير صغير 0.69/0.63. profiled لا يفيد.
+ترددات GPU متفاوتة بين الأعمدة (600–1200MHz) فالفروق الصغيرة غير موثوقة.

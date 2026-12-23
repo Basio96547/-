@@ -664,6 +664,8 @@ static int compile_test(ctx *c, double *ms, double *p95) {
 
 static float *compute_reference;
 
+static const char *p95_label(int t) { return t == T_COMPILE ? "p95 للواحد" : "p95"; }
+
 static int subgroup_check(ctx *c) {
    memset(c->ssbo_map, 0, 128 * 4);
    if (begin(c)) return 0;
@@ -790,7 +792,7 @@ static int run_once(ctx *c, result *res, int round, uint8_t **reference, int is_
       unsigned mhz = gpu_mhz(); /* read right after the last submission */
       if (mhz && (!res->low_mhz[t] || mhz < res->low_mhz[t])) res->low_mhz[t] = mhz;
       if (mhz) snprintf(clock, sizeof(clock), "  [GPU %u MHz]", mhz);
-      say("  %s: %.2f ms (p95 %.2f)%s", test_name[t], res->median[t][round], res->p95[t][round], clock);
+      say("  %s: %.2f ms (%s %.2f)%s", test_name[t], res->median[t][round], p95_label(t), res->p95[t][round], clock);
    }
    if (round == 0) {
       res->subgroup = c->has_subgroup ? subgroup_check(c) : -1;
@@ -910,7 +912,7 @@ void bench_run(const bench_driver *drivers, int count, int rounds, int pause_s, 
          char clock[48] = "";
          if (res[i].low_mhz[t] && res[i].low_mhz[t] < top)
             snprintf(clock, sizeof(clock), "  [تردد %u]", res[i].low_mhz[t]);
-         say("  %s: %.2f (p95 %.2f)%s%s", test_name[t], median_of(m, n), median_of(p, n), vs, clock);
+         say("  %s: %.2f (%s %.2f)%s%s", test_name[t], median_of(m, n), p95_label(t), median_of(p, n), vs, clock);
       }
       if (res[i].checks.total)
          say("  فحص الصحة: %d/%d%s", res[i].checks.passed, res[i].checks.total, res[i].checks.text);
@@ -1013,7 +1015,7 @@ void bench_capture(const bench_driver *drivers, int count, const char *dir, floa
    g_emit = emit;
    g_user = user;
    static const struct { int test; const char *name; } tests[] = {
-      { T_PASSES, "passes" }, { T_FRAG_LOOP, "loop" }, { T_TEX, "texture" }, { T_GEOM, "geometry" } };
+      { T_FRAG_LOOP, "loop" }, { T_PASSES, "passes" }, { T_POST, "post" }, { T_GEOM_DRAWS, "geometry64" } };
    unsigned long long chip = 0x44050001; /* report_chip_id() shows the real one */
    report_chip_id();
    for (int i = 0; i < count && i < 2; i++) {
