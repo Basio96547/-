@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Rebuilds the Turnip driver for Adreno 830 (KGSL) from the pinned Mesa commit.
 # Usage: ./build.sh            (Linux x86_64 / WSL2, inside the Linux filesystem)
+#        MCPU=oryon-1 OUT=dir ./build.sh            (CPU-side variant; Mesa rejects LTO)
 # Needs: git curl unzip zip ninja flex bison glslangValidator patchelf python3-venv
 #        (ccache optional). The NDK and Python packages are fetched into $WORK.
 set -euo pipefail
@@ -71,6 +72,8 @@ pkg-config = ['/usr/bin/env', 'false']
 
 [built-in options]
 cpp_link_args = ['-static-libstdc++']
+${MCPU:+c_args = ['-mcpu=$MCPU']}
+${MCPU:+cpp_args = ['-mcpu=$MCPU']}
 
 [host_machine]
 system = 'android'
@@ -96,9 +99,11 @@ cp "$BUILD/src/freedreno/vulkan/libvulkan_freedreno.so" "$LIB"
 patchelf --set-soname vulkan.adreno.so "$LIB"
 
 # Acceptance checks for the library itself.
-"$TC/llvm-readelf" -h "$LIB" | grep -q AArch64 || { echo "FAIL: not ARM64"; exit 1; }
-"$TC/llvm-nm" -D --defined-only "$LIB" | grep -qw HMI || { echo "FAIL: HMI not exported"; exit 1; }
-if "$TC/llvm-readelf" -d "$LIB" | grep -q 'libc++_shared'; then
+# grep reads a variable, not a pipe: with pipefail, grep -q closing the pipe
+# early can make a passing check fail.
+grep -q AArch64 <<<"$("$TC/llvm-readelf" -h "$LIB")" || { echo "FAIL: not ARM64"; exit 1; }
+grep -qw HMI <<<"$("$TC/llvm-nm" -D --defined-only "$LIB")" || { echo "FAIL: HMI not exported"; exit 1; }
+if grep -q 'libc++_shared' <<<"$("$TC/llvm-readelf" -d "$LIB")"; then
   echo "FAIL: depends on libc++_shared.so"; exit 1
 fi
 echo "PASS: ARM64, exports HMI, no libc++_shared dependency"

@@ -49,16 +49,15 @@ public class MainActivity extends Activity {
     private native void capture(String[] names, String[] paths, String dir);
     private Button record;
 
-    /** Settings tried on the bundled driver: label and environment variable. */
+    /**
+     * Settings tried on the bundled driver: label, environment variables and the
+     * asset holding the library (another build of the same source).
+     */
     private static final String[][] VARIANTS = {
         // the shader cache would hand one variant the shaders built by another
-        {"", "MESA_SHADER_CACHE_DISABLE=true"},
-        {" | بلا فك الحلقات", "MESA_SHADER_CACHE_DISABLE=true;IR3_UNROLL=0"},
-        {" | خامتان مسبقًا", "MESA_SHADER_CACHE_DISABLE=true;IR3_PREFETCH_ALL=false"},
-        {" | evict 1", "MESA_SHADER_CACHE_DISABLE=true;TU_EVICT_MODE=1"},
-        {" | nolrz", "MESA_SHADER_CACHE_DISABLE=true;TU_DEBUG=nolrz"},
-        {" | الأصلي", "MESA_SHADER_CACHE_DISABLE=true;FD_DEV_FEATURES=has_scalar_predicates=1;"
-                + "TU_AUTOTUNE_FLAGS=none;IR3_UNROLL=0;IR3_PREFETCH_ALL=false;TU_EVICT_MODE=1"},
+        {"", "MESA_SHADER_CACHE_DISABLE=true", "base"},
+        {" | بلا فك الحلقات", "MESA_SHADER_CACHE_DISABLE=true;IR3_UNROLL=0", "base"},
+        {" | معالج oryon", "MESA_SHADER_CACHE_DISABLE=true", "oryon"},
     };
 
     @Override
@@ -256,7 +255,17 @@ public class MainActivity extends Activity {
                 // Mesa reads these options once per loaded library, so each
                 // variant gets its own copy of the file.
                 for (int v = 0; v < (quick ? 1 : VARIANTS.length); v++) {
-                    File copy = variantCopy(lib, v);
+                    File source = lib;
+                    if (!VARIANTS[v][2].equals("base")) {
+                        File other = new File(getFilesDir(), "builds/" + VARIANTS[v][2]);
+                        try {
+                            install(getAssets().open(VARIANTS[v][2] + ".zip"), other);
+                        } catch (IOException e) {
+                            continue; // this APK was built without that variant
+                        }
+                        source = new File(other, meta(other).getString("libraryName"));
+                    }
+                    File copy = variantCopy(source, v);
                     names.add(driverName(d) + VARIANTS[v][0]);
                     paths.add(copy.getAbsolutePath());
                     envs.add(VARIANTS[v][1]);
