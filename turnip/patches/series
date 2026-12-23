@@ -1,4 +1,3 @@
 0001-freedreno-a830-don-t-use-scalar-predicates.patch
 0002-tu-autotune-tune-small-render-passes-on-A8XX-by-defa.patch
 0003-ir3-unroll-known-loops-of-up-to-64-iterations-on-A8X.patch
-0004-tu-a830-experiments-taken-from-Qualcomm-s-command-st.patch

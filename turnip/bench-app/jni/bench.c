@@ -67,10 +67,10 @@
 INSTANCE_FUNCS(DECL)
 DEVICE_FUNCS(DECL)
 
-enum { T_ALU, T_ALU_UNROLLED, T_ALU_BODY, T_FRAG_LOOP, T_TEX, T_FILL, T_GEOM, T_FILL_DRAWS, T_GEOM_DRAWS, T_PASSES, T_POST, T_TINY, T_RECORD, T_COMPILE, T_COUNT };
+enum { T_ALU, T_ALU_UNROLLED, T_ALU_BODY, T_FRAG_LOOP, T_TEX, T_FILL, T_GEOM, T_FILL_DRAWS, T_GEOM_DRAWS, T_PASSES, T_POST, T_POST_NODEPTH, T_POST_FLAT, T_TINY, T_RECORD, T_COMPILE, T_COUNT };
 static const char *const test_name[T_COUNT] = {
    "حساب compute", "حساب بلا حلقة", "حساب بحلقة جسمها كبير", "حلقة في شيدر رسم", "خامات (texture)", "تعبئة وشفافية", "هندسة وعمق",
-   "تعبئة (64 أمر رسم)", "هندسة (64 أمر رسم)", "64 render pass", "32 تمرير بعد المعالجة", "64 تمرير صغير", "تجهيز 20000 أمر رسم (معالج مركزي)", "ترجمة 48 pipeline"
+   "تعبئة (64 أمر رسم)", "هندسة (64 أمر رسم)", "64 render pass", "32 تمرير بعد المعالجة", "32 تمرير بلا مرفق عمق", "32 تمرير بلا خامات", "64 تمرير صغير", "تجهيز 20000 أمر رسم (معالج مركزي)", "ترجمة 48 pipeline"
 };
 #define SAMPLES 30
 #define WARMUP_MS 300
@@ -212,6 +212,10 @@ typedef struct {
    VkPipelineLayout layout;
    VkRenderPass clear_pass, load_pass;
    VkFramebuffer fb;
+   /* The same 32 passes with one thing removed, to see what they cost. */
+   VkRenderPass nd_clear_pass, nd_load_pass; /* no depth attachment */
+   VkFramebuffer nd_fb;
+   VkPipeline nd_tex_pipe, flat;
    VkPipeline alu, unrolled, body, loop, tex_pipe, subgroup, fill, geom;
    VkBuffer staging;
    VkDeviceMemory staging_mem, tex_mem;
@@ -296,6 +300,9 @@ static int compute_pipeline(ctx *c, VkShaderModule m, const uint32_t *seed, VkPi
    return 0;
 }
 
+/* Render pass the next graphics pipelines are built for; clear_pass if null. */
+static VkRenderPass g_pipe_pass;
+
 static int graphics_pipeline(ctx *c, VkShaderModule vs, VkShaderModule fs, int blend, int depth,
                              VkPipeline *out) {
    VkPipelineShaderStageCreateInfo st[2] = {
@@ -327,12 +334,13 @@ static int graphics_pipeline(ctx *c, VkShaderModule vs, VkShaderModule fs, int b
       .flags = g_pipe_flags, .stageCount = 2,
       .pStages = st, .pVertexInputState = &vin, .pInputAssemblyState = &ia, .pViewportState = &vps,
       .pRasterizationState = &rs, .pMultisampleState = &ms, .pDepthStencilState = &ds,
-      .pColorBlendState = &cb, .layout = c->layout, .renderPass = c->clear_pass };
+      .pColorBlendState = &cb, .layout = c->layout,
+      .renderPass = g_pipe_pass ? g_pipe_pass : c->clear_pass };
    CHECK(vkCreateGraphicsPipelines(c->dev, VK_NULL_HANDLE, 1, &gi, NULL, out));
    return 0;
 }
 
-static int render_pass(ctx *c, int load, VkRenderPass *out) {
+static int render_pass(ctx *c, int load, int depth, VkRenderPass *out) {
    VkAttachmentDescription at[2] = {
       { .format = VK_FORMAT_R8G8B8A8_UNORM, .samples = VK_SAMPLE_COUNT_1_BIT,
         .loadOp = load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
@@ -345,14 +353,14 @@ static int render_pass(ctx *c, int load, VkRenderPass *out) {
    VkAttachmentReference cref = { 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL };
    VkAttachmentReference dref = { 1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL };
    VkSubpassDescription sub = { .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
-      .colorAttachmentCount = 1, .pColorAttachments = &cref, .pDepthStencilAttachment = &dref };
+      .colorAttachmentCount = 1, .pColorAttachments = &cref, .pDepthStencilAttachment = depth ? &dref : NULL };
    VkPipelineStageFlags stages = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
       VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
    VkSubpassDependency dep = { VK_SUBPASS_EXTERNAL, 0, stages, stages,
       VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
       VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
       VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, 0 };
-   VkRenderPassCreateInfo ri = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = 2,
+   VkRenderPassCreateInfo ri = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = depth ? 2 : 1,
       .pAttachments = at, .subpassCount = 1, .pSubpasses = &sub, .dependencyCount = 1, .pDependencies = &dep };
    CHECK(vkCreateRenderPass(c->dev, &ri, NULL, out));
    return 0;
@@ -505,11 +513,15 @@ static int setup(ctx *c, PFN_vkGetInstanceProcAddr gipa, float scale) {
       .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ti };
    vkUpdateDescriptorSets(c->dev, 1, &tw, 0, NULL);
 
-   if (render_pass(c, 0, &c->clear_pass) || render_pass(c, 1, &c->load_pass)) return -1;
+   if (render_pass(c, 0, 1, &c->clear_pass) || render_pass(c, 1, 1, &c->load_pass)) return -1;
+   if (render_pass(c, 0, 0, &c->nd_clear_pass) || render_pass(c, 1, 0, &c->nd_load_pass)) return -1;
    VkImageView views[2] = { c->color_view, c->depth_view };
    VkFramebufferCreateInfo fb = { .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = c->clear_pass,
       .attachmentCount = 2, .pAttachments = views, .width = c->width, .height = c->height, .layers = 1 };
    CHECK(vkCreateFramebuffer(c->dev, &fb, NULL, &c->fb));
+   fb.renderPass = c->nd_clear_pass;
+   fb.attachmentCount = 1;
+   CHECK(vkCreateFramebuffer(c->dev, &fb, NULL, &c->nd_fb));
 
    VkShaderModule alu = module(c, spv_alu_comp, sizeof(spv_alu_comp));
    VkShaderModule fv = module(c, spv_fill_vert, sizeof(spv_fill_vert)), ff = module(c, spv_fill_frag, sizeof(spv_fill_frag));
@@ -534,6 +546,9 @@ static int setup(ctx *c, PFN_vkGetInstanceProcAddr gipa, float scale) {
       VkShaderModule vm = module(c, spv_tex_vert, sizeof(spv_tex_vert));
       VkShaderModule fm = module(c, spv_tex_frag, sizeof(spv_tex_frag));
       err = graphics_pipeline(c, vm, fm, 0, 0, &c->tex_pipe);
+      g_pipe_pass = c->nd_clear_pass;
+      if (!err) err = graphics_pipeline(c, vm, fm, 0, 0, &c->nd_tex_pipe);
+      g_pipe_pass = VK_NULL_HANDLE;
       vkDestroyShaderModule(c->dev, vm, NULL);
       vkDestroyShaderModule(c->dev, fm, NULL);
    }
@@ -542,6 +557,7 @@ static int setup(ctx *c, PFN_vkGetInstanceProcAddr gipa, float scale) {
       err = compute_pipeline(c, sm, NULL, &c->subgroup);
       vkDestroyShaderModule(c->dev, sm, NULL);
    }
+   if (!err) err = graphics_pipeline(c, fv, ff, 0, 0, &c->flat);
    VkShaderModule used[] = { alu, fv, ff, gv, gf };
    for (int i = 0; i < 5; i++) vkDestroyShaderModule(c->dev, used[i], NULL);
    return err || upload_texture(c) ? -1 : 0;
@@ -622,6 +638,25 @@ static void record_test(ctx *c, int test) {
          start_pass(c, i ? c->load_pass : c->clear_pass);
          vkCmdBindPipeline(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->tex_pipe);
          vkCmdBindDescriptorSets(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->layout, 0, 1, &c->set, 0, NULL);
+         vkCmdDraw(c->cmd, 3, 1, 0, 0);
+         vkCmdEndRenderPass(c->cmd);
+      }
+   } else if (test == T_POST_NODEPTH) {
+      for (int i = 0; i < 32; i++) {
+         VkClearValue clear = { .color = { { 0, 0, 0, 1 } } };
+         VkRenderPassBeginInfo bi = { .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+            .renderPass = i ? c->nd_load_pass : c->nd_clear_pass, .framebuffer = c->nd_fb,
+            .renderArea = { { 0, 0 }, { c->width, c->height } }, .clearValueCount = 1, .pClearValues = &clear };
+         vkCmdBeginRenderPass(c->cmd, &bi, VK_SUBPASS_CONTENTS_INLINE);
+         vkCmdBindPipeline(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->nd_tex_pipe);
+         vkCmdBindDescriptorSets(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->layout, 0, 1, &c->set, 0, NULL);
+         vkCmdDraw(c->cmd, 3, 1, 0, 0);
+         vkCmdEndRenderPass(c->cmd);
+      }
+   } else if (test == T_POST_FLAT) {
+      for (int i = 0; i < 32; i++) {
+         start_pass(c, i ? c->load_pass : c->clear_pass);
+         vkCmdBindPipeline(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->flat);
          vkCmdDraw(c->cmd, 3, 1, 0, 0);
          vkCmdEndRenderPass(c->cmd);
       }
@@ -758,9 +793,13 @@ static int capture(ctx *c, int test, uint8_t **out) {
 static void teardown(ctx *c) {
    if (c->dev && vkDestroyDevice) {
       vkDeviceWaitIdle(c->dev);
-      VkPipeline pipes[] = { c->alu, c->unrolled, c->body, c->loop, c->tex_pipe, c->subgroup, c->fill, c->geom };
-      for (int i = 0; i < 8; i++) vkDestroyPipeline(c->dev, pipes[i], NULL);
+      VkPipeline pipes[] = { c->alu, c->unrolled, c->body, c->loop, c->tex_pipe, c->subgroup, c->fill, c->geom,
+         c->nd_tex_pipe, c->flat };
+      for (int i = 0; i < 10; i++) vkDestroyPipeline(c->dev, pipes[i], NULL);
       vkDestroyFramebuffer(c->dev, c->fb, NULL);
+      vkDestroyFramebuffer(c->dev, c->nd_fb, NULL);
+      vkDestroyRenderPass(c->dev, c->nd_clear_pass, NULL);
+      vkDestroyRenderPass(c->dev, c->nd_load_pass, NULL);
       vkDestroySampler(c->dev, c->sampler, NULL);
       vkDestroyImageView(c->dev, c->tex_view, NULL);
       vkDestroyImage(c->dev, c->tex, NULL);
