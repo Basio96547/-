@@ -110,6 +110,7 @@
     - إنشاء مجلد `/android/` الكامل من `src/utils/apkExport.ts` (`MainActivity.kt` بجسر `AdrenoNativeBridge`، `AndroidManifest.xml`, `build.gradle.kts`, `settings.gradle.kts`, `gradle.properties`, موارد الأيقونة والألوان، وملفات `assets/driver/`).
     - إضافة `/.github/workflows/build-android-apk.yml`: يترجم مكتبات `arm64-v8a` `.so` عبر NDK r27c (`ARMv8.7-A` بدون `SVE`، محاذاة `16KB`)، وينسخها إلى `android/app/src/main/jniLibs/arm64-v8a/`، ويبني الواجهة بـ `npx vite build --base=./` إلى `android/app/src/main/assets/www/`، ثم يبني **`app-debug.apk`** عبر Gradle 8.10.2 ويرفعه باسم **`AdrenoForge8E-SM8750-APK`** في تبويب Actions.
     - فحص الرايات الخطرة عبر `grep` على `android/`, `.github/`, `native/`, `src/`: نظيف (`CLEAN: zero stale unsafe flags`).
+    - **إصلاح خطوة Setup Android SDK في GitHub Actions:** تم تحديد `packages: 'platform-tools build-tools;35.0.0 platforms;android-35 build-tools;34.0.0 platforms;android-34'` صراحة في كل من `.github/workflows/build-android-apk.yml` و `src/utils/apkExport.ts` لتفادي محاولة تثبيت حزمة `tools` القديمة المحذوفة من مستودعات Google وحل فشل خطوة الـ SDK.
 
 ---
 
