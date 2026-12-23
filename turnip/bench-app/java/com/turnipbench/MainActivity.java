@@ -37,10 +37,12 @@ public class MainActivity extends Activity {
 
     private TextView out;
     private ScrollView scroll;
-    private Button start, add;
+    private Button start, add, look;
     private volatile boolean running;
 
     private native void run(String[] names, String[] paths, String[] envs, int rounds, int pauseSeconds);
+
+    private native void inspect(String[] names, String[] paths);
 
     /** Settings tried on the bundled driver: label and environment variable. */
     private static final String[][] VARIANTS = {
@@ -60,7 +62,10 @@ public class MainActivity extends Activity {
         root.setFitsSystemWindows(true);
         root.setPadding(32, 32, 32, 32);
         start = button(root, "ابدأ الفحص", new View.OnClickListener() {
-            public void onClick(View v) { startBench(); }
+            public void onClick(View v) { startBench(false); }
+        });
+        look = button(root, "افحص داخل الدرايفر (ثوانٍ)", new View.OnClickListener() {
+            public void onClick(View v) { startBench(true); }
         });
         add = button(root, "أضف درايفر للمقارنة (zip)", new View.OnClickListener() {
             public void onClick(View v) {
@@ -204,11 +209,12 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void startBench() {
+    private void startBench(final boolean quick) {
         if (running) return;
         running = true;
         start.setEnabled(false);
         add.setEnabled(false);
+        look.setEnabled(false);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         logFile().delete();
         out.setText("");
@@ -230,7 +236,7 @@ public class MainActivity extends Activity {
                 }
                 // Mesa reads these options once per loaded library, so each
                 // variant gets its own copy of the file.
-                for (int v = 0; v < VARIANTS.length; v++) {
+                for (int v = 0; v < (quick ? 1 : VARIANTS.length); v++) {
                     File copy = variantCopy(lib, v);
                     names.add(driverName(d) + VARIANTS[v][0]);
                     paths.add(copy.getAbsolutePath());
@@ -245,14 +251,17 @@ public class MainActivity extends Activity {
             public void run() {
                 onLine(Build.MODEL + " | " + Build.HARDWARE + " | Android " + Build.VERSION.RELEASE
                         + " | " + Build.DISPLAY);
-                MainActivity.this.run(names.toArray(new String[0]), paths.toArray(new String[0]),
-                        envs.toArray(new String[0]), ROUNDS, PAUSE_SECONDS);
+                String[] n = names.toArray(new String[0]);
+                String[] p = paths.toArray(new String[0]);
+                if (quick) MainActivity.this.inspect(n, p);
+                else MainActivity.this.run(n, p, envs.toArray(new String[0]), ROUNDS, PAUSE_SECONDS);
                 onLine("انتهى الفحص");
                 runOnUiThread(new Runnable() {
                     public void run() {
                         running = false;
                         start.setEnabled(true);
                         add.setEnabled(true);
+                        look.setEnabled(true);
                         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                     }
                 });

@@ -2,8 +2,10 @@
 #include <stdio.h>
 #include "bench.h"
 static void emit(const char *line, void *u) { (void)u; puts(line); fflush(stdout); }
-int main(void) {
+int main(int argc, char **argv) {
+   (void)argv;
    bench_driver d[2] = { { "host A", NULL, NULL }, { "host B", NULL, NULL } };
-   bench_run(d, 2, 2, 0, 0.125f, emit, NULL);
+   if (argc > 1) bench_inspect(d, 2, 0.125f, emit, NULL);
+   else bench_run(d, 2, 2, 0, 0.125f, emit, NULL);
    return 0;
 }

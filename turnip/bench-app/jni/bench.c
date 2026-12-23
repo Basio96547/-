@@ -29,6 +29,7 @@
 #define INSTANCE_FUNCS(F) F(vkDestroyInstance) F(vkEnumeratePhysicalDevices) \
    F(vkGetPhysicalDeviceProperties) F(vkGetPhysicalDeviceProperties2) \
    F(vkGetPhysicalDeviceMemoryProperties) F(vkGetPhysicalDeviceQueueFamilyProperties) \
+   F(vkEnumerateDeviceExtensionProperties) \
    F(vkCreateDevice) F(vkGetDeviceProcAddr)
 #define DEVICE_FUNCS(F) F(vkDestroyDevice) F(vkGetDeviceQueue) F(vkCreateBuffer) \
    F(vkGetBufferMemoryRequirements) F(vkAllocateMemory) F(vkBindBufferMemory) F(vkMapMemory) \
@@ -166,8 +167,20 @@ typedef struct {
    VkRenderPass clear_pass, load_pass;
    VkFramebuffer fb;
    VkPipeline alu, subgroup, fill, geom;
-   int has_subgroup;
+   int has_subgroup, has_exec;
+   VkExtensionProperties *ext;
+   uint32_t ext_count;
 } ctx;
+
+/* Set only while inspecting; timed runs compile without capture flags. */
+static int g_inspect;
+static VkPipelineCreateFlags g_pipe_flags;
+
+static int has_ext(const VkExtensionProperties *ext, uint32_t n, const char *name) {
+   for (uint32_t i = 0; i < n; i++)
+      if (!strcmp(ext[i].extensionName, name)) return 1;
+   return 0;
+}
 
 static uint32_t memory_type(ctx *c, uint32_t bits, VkMemoryPropertyFlags want) {
    VkPhysicalDeviceMemoryProperties mp;
@@ -222,6 +235,7 @@ static int compute_pipeline(ctx *c, VkShaderModule m, const uint32_t *seed, VkPi
    VkSpecializationMapEntry entry = { 0, 0, 4 };
    VkSpecializationInfo spec = { 1, &entry, 4, seed };
    VkComputePipelineCreateInfo pi = { .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+      .flags = g_pipe_flags,
       .stage = { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
          .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main",
          .pSpecializationInfo = seed ? &spec : NULL },
@@ -253,7 +267,8 @@ static int graphics_pipeline(ctx *c, VkShaderModule vs, VkShaderModule fs, int b
       .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE, .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO, .colorWriteMask = 0xf };
    VkPipelineColorBlendStateCreateInfo cb = { .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
       .attachmentCount = 1, .pAttachments = &att };
-   VkGraphicsPipelineCreateInfo gi = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2,
+   VkGraphicsPipelineCreateInfo gi = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+      .flags = g_pipe_flags, .stageCount = 2,
       .pStages = st, .pVertexInputState = &vin, .pInputAssemblyState = &ia, .pViewportState = &vps,
       .pRasterizationState = &rs, .pMultisampleState = &ms, .pDepthStencilState = &ds,
       .pColorBlendState = &cb, .layout = c->layout, .renderPass = c->clear_pass };
@@ -320,6 +335,22 @@ static int setup(ctx *c, PFN_vkGetInstanceProcAddr gipa, float scale) {
       .queueFamilyIndex = family, .queueCount = 1, .pQueuePriorities = &prio };
    VkDeviceCreateInfo di = { .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1,
       .pQueueCreateInfos = &qi };
+   CHECK(vkEnumerateDeviceExtensionProperties(c->phys, NULL, &c->ext_count, NULL));
+   c->ext = calloc(c->ext_count, sizeof(*c->ext));
+   if (!c->ext) return -1;
+   CHECK(vkEnumerateDeviceExtensionProperties(c->phys, NULL, &c->ext_count, c->ext));
+   const char *exec_name = VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME;
+   VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR exec = {
+      .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR,
+      .pipelineExecutableInfo = VK_TRUE };
+   c->has_exec = g_inspect && has_ext(c->ext, c->ext_count, exec_name);
+   if (c->has_exec) {
+      di.pNext = &exec;
+      di.enabledExtensionCount = 1;
+      di.ppEnabledExtensionNames = &exec_name;
+   }
+   g_pipe_flags = c->has_exec ? VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR |
+                                VK_PIPELINE_CREATE_CAPTURE_INTERNAL_REPRESENTATIONS_BIT_KHR : 0;
    CHECK(vkCreateDevice(c->phys, &di, NULL, &c->dev));
 #define LOAD_D(n) n = (PFN_##n)vkGetDeviceProcAddr(c->dev, #n);
    DEVICE_FUNCS(LOAD_D)
@@ -533,6 +564,7 @@ static void teardown(ctx *c) {
       vkDestroyDevice(c->dev, NULL);
    }
    if (c->instance && vkDestroyInstance) vkDestroyInstance(c->instance, NULL);
+   free(c->ext);
 }
 
 static int run_once(ctx *c, result *res, int round, uint8_t **reference, int is_reference) {
@@ -605,7 +637,10 @@ void bench_run(const bench_driver *drivers, int count, int rounds, int pause_s, 
          /* Alternate the order each round so heat does not favour one driver.
           * Round 1 keeps the phone's driver first: it is the image reference. */
          int i = r & 1 ? count - 1 - k : k;
-         if ((r || k) && pause_s) sleep(pause_s);
+         if ((r || k) && pause_s) {
+            say("  استراحة %d ثانية", pause_s);
+            sleep(pause_s);
+         }
          say("== جولة %d/%d: %s", r + 1, rounds, drivers[i].name);
          if (!gipa[i]) {
             gipa[i] = load_driver(&drivers[i]);
@@ -651,4 +686,118 @@ void bench_run(const bench_driver *drivers, int count, int rounds, int pause_s, 
       say("  فحص subgroup: %s", res[i].subgroup == 1 ? "ناجح" : res[i].subgroup == 0 ? "فاشل" : "لم يُجرَ");
       if (i && res[i].image_diff >= 0) say("  اختلاف الصورة عن الأول: %.3f%% من البكسلات", res[i].image_diff);
    }
+}
+
+static void dump_code(const char *text) {
+   char line[256];
+   size_t printed = 0;
+   while (*text && printed < 8000) {
+      size_t n = strcspn(text, "\n"), take = n < sizeof(line) - 1 ? n : sizeof(line) - 1;
+      for (size_t i = 0; i < take; i++) line[i] = (unsigned char)text[i] < 128 ? text[i] : '?';
+      line[take] = 0;
+      g_emit(line, g_user);
+      printed += take + 1;
+      text += n + (text[n] == '\n');
+   }
+   if (*text) say("  (اقتُطع الباقي)");
+}
+
+static void dump_pipeline(ctx *c, VkPipeline pipeline, const char *label, int with_code) {
+#define DEV_PROC(n) PFN_##n n = (PFN_##n)vkGetDeviceProcAddr(c->dev, #n)
+   DEV_PROC(vkGetPipelineExecutablePropertiesKHR);
+   DEV_PROC(vkGetPipelineExecutableStatisticsKHR);
+   DEV_PROC(vkGetPipelineExecutableInternalRepresentationsKHR);
+   VkPipelineInfoKHR info = { .sType = VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR, .pipeline = pipeline };
+   VkPipelineExecutablePropertiesKHR exe[8];
+   uint32_t count = 8;
+   for (int i = 0; i < 8; i++)
+      exe[i] = (VkPipelineExecutablePropertiesKHR){ .sType = VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR };
+   if (vkGetPipelineExecutablePropertiesKHR(c->dev, &info, &count, exe) < 0) return;
+   if (!count) say("  [%s] الدرايفر لا يعرض تفاصيل", label);
+   for (uint32_t i = 0; i < count; i++) {
+      VkPipelineExecutableInfoKHR ei = { .sType = VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR,
+         .pipeline = pipeline, .executableIndex = i };
+      say("  [%s] %s | subgroup %u", label, exe[i].name, exe[i].subgroupSize);
+      static VkPipelineExecutableStatisticKHR st[96];
+      uint32_t ns = 96;
+      for (int k = 0; k < 96; k++)
+         st[k] = (VkPipelineExecutableStatisticKHR){ .sType = VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR };
+      if (vkGetPipelineExecutableStatisticsKHR(c->dev, &ei, &ns, st) < 0) ns = 0;
+      char row[400] = "";
+      for (uint32_t k = 0; k < ns; k++) {
+         char item[360];
+         double f = st[k].value.f64;
+         unsigned long long u = st[k].format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_BOOL32_KHR
+                                   ? st[k].value.b32 : st[k].value.u64;
+         if (st[k].format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_FLOAT64_KHR)
+            snprintf(item, sizeof(item), "%s=%.2f", st[k].name, f);
+         else
+            snprintf(item, sizeof(item), "%s=%llu", st[k].name, u);
+         if (row[0] && strlen(row) + strlen(item) > 180) { say("    %s", row); row[0] = 0; }
+         snprintf(row + strlen(row), sizeof(row) - strlen(row), "%s%s", row[0] ? " ; " : "", item);
+      }
+      if (row[0]) say("    %s", row);
+      if (!with_code) continue;
+
+      VkPipelineExecutableInternalRepresentationKHR rep[8];
+      uint32_t nr = 8;
+      for (int k = 0; k < 8; k++)
+         rep[k] = (VkPipelineExecutableInternalRepresentationKHR){
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INTERNAL_REPRESENTATION_KHR };
+      if (vkGetPipelineExecutableInternalRepresentationsKHR(c->dev, &ei, &nr, rep) < 0) continue;
+      for (uint32_t k = 0; k < nr; k++) rep[k].pData = calloc(1, rep[k].dataSize + 1);
+      if (vkGetPipelineExecutableInternalRepresentationsKHR(c->dev, &ei, &nr, rep) >= 0)
+         for (uint32_t k = 0; k < nr; k++)
+            if (rep[k].isText && rep[k].pData && !strstr(rep[k].name, "NIR")) {
+               say("  --- %s", rep[k].name);
+               dump_code(rep[k].pData);
+            }
+      for (uint32_t k = 0; k < nr; k++) free(rep[k].pData);
+   }
+}
+
+static void list_missing(const char *title, const VkExtensionProperties *a, uint32_t na,
+                         const VkExtensionProperties *b, uint32_t nb) {
+   uint32_t n = 0;
+   for (uint32_t i = 0; i < na; i++) n += !has_ext(b, nb, a[i].extensionName);
+   say("%s (%u):", title, n);
+   for (uint32_t i = 0; i < na; i++)
+      if (!has_ext(b, nb, a[i].extensionName)) say("  %s", a[i].extensionName);
+}
+
+void bench_inspect(const bench_driver *drivers, int count, float scale, bench_emit emit, void *user) {
+   g_emit = emit;
+   g_user = user;
+   g_inspect = 1;
+   VkExtensionProperties *first = NULL;
+   uint32_t first_count = 0;
+   for (int i = 0; i < count; i++) {
+      say("== %s", drivers[i].name);
+      PFN_vkGetInstanceProcAddr gipa = load_driver(&drivers[i]);
+      if (!gipa) continue;
+      ctx c;
+      memset(&c, 0, sizeof(c));
+      if (!setup(&c, gipa, scale)) {
+         say("  عدد الإضافات: %u", c.ext_count);
+         if (c.has_exec) {
+            dump_pipeline(&c, c.alu, "compute", 1);
+            dump_pipeline(&c, c.fill, "تعبئة", 0);
+            dump_pipeline(&c, c.geom, "هندسة", 0);
+         } else {
+            say("  لا يدعم VK_KHR_pipeline_executable_properties");
+         }
+         if (i == 0) {
+            first = c.ext;
+            first_count = c.ext_count;
+            c.ext = NULL;
+         } else if (first) {
+            list_missing("إضافات عنده وليست في الأول", c.ext, c.ext_count, first, first_count);
+            list_missing("إضافات في الأول وليست عنده", first, first_count, c.ext, c.ext_count);
+         }
+      }
+      teardown(&c);
+   }
+   free(first);
+   g_inspect = 0;
+   g_pipe_flags = 0;
 }

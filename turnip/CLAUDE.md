@@ -72,3 +72,9 @@ compute ‏17.02|19.36|19.36 — تعبئة ‏8.82|10.74|5.78 — هندسة �
 - 64 render pass ‏4.27|5.75|5.73|22.86 — ترجمة ‏126.4|86.6|79.3|90.7
 المُختار يعمل: مع 64 أمر رسم يطابق الافتراضي `gmem`. `forcecb` يبطئ هندسة gmem ‏32%. `profiled` بلا مكسب.
 الفجوة الباقية: compute (أطول 15%) و64 render pass (أطول 35%).
+
+## مقارنة الداخل (الإصدار 1.3، زر «افحص داخل الدرايفر»)
+بناء لينكس مع drm-shim: `meson ... -Dplatforms= -Dfreedreno-kmds=msm -Dtools=drm-shim` في `~/turnip-work/build-host`،
+ثم `FD_CHIP_ID=0x44050001` و`LD_PRELOAD=libfreedreno_noop_drm_shim.so`.
+شيدر compute على Turnip: ‏46 تعليمة منها 27 nop، وحلقته نحو 10 خانات انتظار من 17 (قراءة للكود، غير مقيسة).
+نتيجة Qualcomm على الجوال: لم تصل بعد. التقاط أوامر GPU من Qualcomm: لم يُجرَّب.

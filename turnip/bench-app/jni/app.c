@@ -38,3 +38,18 @@ JNIEXPORT void JNICALL Java_com_turnipbench_MainActivity_run(
    bench_run(d, n, rounds, pause_s, 1.0f, emit, &s);
    for (int i = 0; i < n; i++) { free((char *)d[i].name); free((char *)d[i].path); free((char *)d[i].env); }
 }
+
+JNIEXPORT void JNICALL Java_com_turnipbench_MainActivity_inspect(
+   JNIEnv *env, jobject activity, jobjectArray names, jobjectArray paths) {
+   bench_driver d[BENCH_MAX_DRIVERS] = { 0 };
+   int n = (*env)->GetArrayLength(env, names);
+   if (n > BENCH_MAX_DRIVERS) n = BENCH_MAX_DRIVERS;
+   for (int i = 0; i < n; i++) {
+      d[i].name = copy(env, names, i);
+      d[i].path = copy(env, paths, i);
+   }
+   sink s = { env, activity, (*env)->GetMethodID(env, (*env)->GetObjectClass(env, activity),
+                                                 "onLine", "(Ljava/lang/String;)V") };
+   bench_inspect(d, n, 1.0f, emit, &s);
+   for (int i = 0; i < n; i++) { free((char *)d[i].name); free((char *)d[i].path); }
+}

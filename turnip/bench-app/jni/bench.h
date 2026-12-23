@@ -10,4 +10,7 @@ typedef void (*bench_emit)(const char *line, void *user);
 /* scale: 1.0 on the phone; smaller values shrink the workload for host testing. */
 void bench_run(const bench_driver *drivers, int count, int rounds, int pause_s,
                float scale, bench_emit emit, void *user);
+/* Prints what each driver reports about itself: compiled shader statistics, the
+ * compute shader's code when offered, and extensions compared with the first. */
+void bench_inspect(const bench_driver *drivers, int count, float scale, bench_emit emit, void *user);
 #endif
