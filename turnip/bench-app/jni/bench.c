@@ -49,9 +49,10 @@
 INSTANCE_FUNCS(DECL)
 DEVICE_FUNCS(DECL)
 
-enum { T_ALU, T_FILL, T_GEOM, T_PASSES, T_COMPILE, T_COUNT };
+enum { T_ALU, T_FILL, T_GEOM, T_FILL_DRAWS, T_GEOM_DRAWS, T_PASSES, T_COMPILE, T_COUNT };
 static const char *const test_name[T_COUNT] = {
-   "حساب compute", "تعبئة وشفافية", "هندسة وعمق", "64 render pass", "ترجمة 48 pipeline"
+   "حساب compute", "تعبئة وشفافية", "هندسة وعمق",
+   "تعبئة (64 أمر رسم)", "هندسة (64 أمر رسم)", "64 render pass", "ترجمة 48 pipeline"
 };
 #define SAMPLES 30
 #define MAX_ROUNDS 5
@@ -437,6 +438,15 @@ static void record_test(ctx *c, int test) {
       vkCmdBindPipeline(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->geom);
       vkCmdDraw(c->cmd, c->tris * 3, 1, 0, 0);
       vkCmdEndRenderPass(c->cmd);
+   } else if (test == T_FILL_DRAWS || test == T_GEOM_DRAWS) {
+      /* Same work as the one-draw tests. Turnip's autotuner only looks at passes
+       * with 5 or more draws; below that it always renders in sysmem. */
+      uint32_t verts = test == T_FILL_DRAWS ? 3 : c->tris / 64 * 3;
+      start_pass(c, c->clear_pass);
+      vkCmdBindPipeline(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, test == T_FILL_DRAWS ? c->fill : c->geom);
+      for (int i = 0; i < 64; i++)
+         vkCmdDraw(c->cmd, verts, 1, test == T_FILL_DRAWS ? 0 : i * verts, 0);
+      vkCmdEndRenderPass(c->cmd);
    } else {
       for (int i = 0; i < 64; i++) {
          start_pass(c, i ? c->load_pass : c->clear_pass);
@@ -532,7 +542,8 @@ static int run_once(ctx *c, result *res, int round, uint8_t **reference, int is_
          if (compile_test(c, &res->median[t][round], &res->p95[t][round])) return -1;
       } else {
          double ms[SAMPLES];
-         for (int i = -3; i < SAMPLES; i++) {
+         /* The autotuner learns from earlier submissions, hence the warm-up. */
+         for (int i = -10; i < SAMPLES; i++) {
             double v;
             if (begin(c)) return -1;
             record_test(c, t);

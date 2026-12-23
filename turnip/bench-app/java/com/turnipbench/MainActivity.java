@@ -47,7 +47,7 @@ public class MainActivity extends Activity {
         {"", null},
         {" | sysmem", "TU_DEBUG=sysmem"},
         {" | gmem", "TU_DEBUG=gmem"},
-        {" | forcecb", "TU_DEBUG=forcecb"},
+        {" | gmem+forcecb", "TU_DEBUG=gmem,forcecb"},
         {" | autotune profiled", "TU_AUTOTUNE_ALGO=profiled"},
     };
 
