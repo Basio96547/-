@@ -709,23 +709,31 @@ static void dump_pipeline(ctx *c, VkPipeline pipeline, const char *label, int wi
    DEV_PROC(vkGetPipelineExecutableInternalRepresentationsKHR);
    VkPipelineInfoKHR info = { .sType = VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR, .pipeline = pipeline };
    VkPipelineExecutablePropertiesKHR exe[8];
-   uint32_t count = 8;
+   /* Ask for the count first. Qualcomm's driver leaves a capacity of 8 unchanged
+    * while filling fewer entries, and querying an empty one crashes it. */
+   uint32_t count = 0;
    for (int i = 0; i < 8; i++)
       exe[i] = (VkPipelineExecutablePropertiesKHR){ .sType = VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR };
-   if (vkGetPipelineExecutablePropertiesKHR(c->dev, &info, &count, exe) < 0) return;
+   if (vkGetPipelineExecutablePropertiesKHR(c->dev, &info, &count, NULL) < 0) return;
+   if (count > 8) count = 8;
+   if (count && vkGetPipelineExecutablePropertiesKHR(c->dev, &info, &count, exe) < 0) return;
    if (!count) say("  [%s] الدرايفر لا يعرض تفاصيل", label);
    for (uint32_t i = 0; i < count; i++) {
+      if (!exe[i].name[0]) continue; /* never filled in by the driver */
       VkPipelineExecutableInfoKHR ei = { .sType = VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR,
          .pipeline = pipeline, .executableIndex = i };
       say("  [%s] %s | subgroup %u", label, exe[i].name, exe[i].subgroupSize);
       static VkPipelineExecutableStatisticKHR st[96];
-      uint32_t ns = 96;
+      uint32_t ns = 0;
       for (int k = 0; k < 96; k++)
          st[k] = (VkPipelineExecutableStatisticKHR){ .sType = VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR };
-      if (vkGetPipelineExecutableStatisticsKHR(c->dev, &ei, &ns, st) < 0) ns = 0;
+      if (vkGetPipelineExecutableStatisticsKHR(c->dev, &ei, &ns, NULL) < 0) ns = 0;
+      if (ns > 96) ns = 96;
+      if (ns && vkGetPipelineExecutableStatisticsKHR(c->dev, &ei, &ns, st) < 0) ns = 0;
       char row[400] = "";
       for (uint32_t k = 0; k < ns; k++) {
          char item[360];
+         if (!st[k].name[0]) continue;
          double f = st[k].value.f64;
          unsigned long long u = st[k].format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_BOOL32_KHR
                                    ? st[k].value.b32 : st[k].value.u64;
@@ -740,11 +748,13 @@ static void dump_pipeline(ctx *c, VkPipeline pipeline, const char *label, int wi
       if (!with_code) continue;
 
       VkPipelineExecutableInternalRepresentationKHR rep[8];
-      uint32_t nr = 8;
+      uint32_t nr = 0;
       for (int k = 0; k < 8; k++)
          rep[k] = (VkPipelineExecutableInternalRepresentationKHR){
             .sType = VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INTERNAL_REPRESENTATION_KHR };
-      if (vkGetPipelineExecutableInternalRepresentationsKHR(c->dev, &ei, &nr, rep) < 0) continue;
+      if (vkGetPipelineExecutableInternalRepresentationsKHR(c->dev, &ei, &nr, NULL) < 0) continue;
+      if (nr > 8) nr = 8;
+      if (!nr || vkGetPipelineExecutableInternalRepresentationsKHR(c->dev, &ei, &nr, rep) < 0) continue;
       for (uint32_t k = 0; k < nr; k++) rep[k].pData = calloc(1, rep[k].dataSize + 1);
       if (vkGetPipelineExecutableInternalRepresentationsKHR(c->dev, &ei, &nr, rep) >= 0)
          for (uint32_t k = 0; k < nr; k++)
