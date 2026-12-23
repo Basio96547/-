@@ -1,0 +1,8 @@
+#version 450
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0) buffer Out { float v[]; };
+void main() {
+   float x = float(gl_GlobalInvocationID.x & 1023u) * 0.001, y = 1.0001;
+   for (int i = 0; i < 256; i++) { x = x * y + 0.0001; y = y * 0.99999 + x * 1e-7; }
+   v[gl_GlobalInvocationID.x & 65535u] = x + y;
+}

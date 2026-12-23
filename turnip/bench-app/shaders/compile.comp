@@ -1,0 +1,14 @@
+#version 450
+// Each specialization value forces a new compile, so driver caches cannot help.
+layout(local_size_x = 64) in;
+layout(constant_id = 0) const uint SEED = 1u;
+layout(set = 0, binding = 0) buffer Out { float v[]; };
+void main() {
+   vec4 a = vec4(float(SEED), float(gl_GlobalInvocationID.x), 0.5, 2.0);
+   for (uint i = 0u; i < 24u + (SEED & 7u); i++) {
+      a = fract(a * a.yzwx + vec4(0.1, 0.2, 0.3, 0.4));
+      a += sin(a.wzyx) * sqrt(abs(a) + 0.01);
+      if (a.x > 0.5) a = a.zxyw * 0.75; else a = normalize(a + 1.0);
+   }
+   v[gl_GlobalInvocationID.x & 65535u] = dot(a, a);
+}

@@ -1,0 +1,270 @@
+package com.turnipbench;
+
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.net.Uri;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+public class MainActivity extends Activity {
+    static { System.loadLibrary("bench"); }
+
+    private static final int PICK_ZIP = 1;
+    private static final int ROUNDS = 3;
+    private static final int PAUSE_SECONDS = 20;
+
+    private TextView out;
+    private ScrollView scroll;
+    private Button start, add;
+    private volatile boolean running;
+
+    private native void run(String[] names, String[] paths, int rounds, int pauseSeconds);
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        root.setFitsSystemWindows(true);
+        root.setPadding(32, 32, 32, 32);
+        start = button(root, "ابدأ الفحص", new View.OnClickListener() {
+            public void onClick(View v) { startBench(); }
+        });
+        add = button(root, "أضف درايفر للمقارنة (zip)", new View.OnClickListener() {
+            public void onClick(View v) {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("*/*");
+                startActivityForResult(i, PICK_ZIP);
+            }
+        });
+        button(root, "نسخ النتائج", new View.OnClickListener() {
+            public void onClick(View v) {
+                ClipboardManager c = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                c.setPrimaryClip(ClipData.newPlainText("results", out.getText()));
+                toast("نُسخت");
+            }
+        });
+        button(root, "مشاركة النتائج", new View.OnClickListener() {
+            public void onClick(View v) {
+                Intent i = new Intent(Intent.ACTION_SEND);
+                i.setType("text/plain");
+                i.putExtra(Intent.EXTRA_TEXT, out.getText().toString());
+                startActivity(Intent.createChooser(i, "مشاركة النتائج"));
+            }
+        });
+        out = new TextView(this);
+        out.setTextSize(13);
+        out.setTextIsSelectable(true);
+        scroll = new ScrollView(this);
+        scroll.addView(out);
+        root.addView(scroll);
+        setContentView(root);
+
+        try {
+            InputStream in = getAssets().open("base.zip");
+            install(in, new File(driversDir(), "0-base"));
+        } catch (Exception e) {
+            toast("تعذر تجهيز الدرايفر المضمّن: " + e.getMessage());
+        }
+        showIntro();
+    }
+
+    private Button button(LinearLayout root, String text, View.OnClickListener click) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setOnClickListener(click);
+        root.addView(b);
+        return b;
+    }
+
+    private void showIntro() {
+        String old = readText(logFile());
+        if (old.length() > 0) {
+            boolean finished = old.contains("انتهى الفحص");
+            out.setText((finished ? "" : "⚠ الفحص السابق لم يكتمل (ربما انهار أحد الدرايفرات).\n\n") + old);
+            return;
+        }
+        StringBuilder s = new StringBuilder("الدرايفرات:\n• درايفر الجهاز (Qualcomm)\n");
+        for (File d : drivers()) s.append("• ").append(driverName(d)).append('\n');
+        s.append("\nقبل البدء: افصل الشاحن، واترك الجهاز يبرد، وأغلق التطبيقات الأخرى.\n");
+        s.append("أبقِ هذا التطبيق على الشاشة حتى تظهر عبارة «انتهى الفحص».\n");
+        out.setText(s);
+    }
+
+    private File driversDir() { return new File(getFilesDir(), "drivers"); }
+    private File logFile() { return new File(getFilesDir(), "last-results.txt"); }
+
+    private File[] drivers() {
+        File[] d = driversDir().listFiles();
+        if (d == null) return new File[0];
+        Arrays.sort(d);
+        return d;
+    }
+
+    private static JSONObject meta(File dir) throws Exception {
+        return new JSONObject(readText(new File(dir, "meta.json")));
+    }
+
+    private static String driverName(File dir) {
+        try { return meta(dir).getString("name"); } catch (Exception e) { return dir.getName(); }
+    }
+
+    private static String readText(File f) {
+        try {
+            InputStream in = new FileInputStream(f);
+            try {
+                ByteArrayOutputStream b = new ByteArrayOutputStream();
+                copy(in, b);
+                return b.toString("UTF-8");
+            } finally { in.close(); }
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    private static void copy(InputStream in, java.io.OutputStream o) throws IOException {
+        byte[] buf = new byte[65536];
+        for (int n; (n = in.read(buf)) > 0; ) o.write(buf, 0, n);
+    }
+
+    /** Unpacks an adrenotools driver zip (meta.json + library) into dir. */
+    private void install(InputStream source, File dir) throws Exception {
+        remove(dir);
+        if (!dir.mkdirs()) throw new IOException("mkdir");
+        ZipInputStream zip = new ZipInputStream(source);
+        try {
+            for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
+                if (e.isDirectory()) continue;
+                File f = new File(dir, new File(e.getName()).getName()); // base name only
+                FileOutputStream o = new FileOutputStream(f);
+                try { copy(zip, o); } finally { o.close(); }
+                f.setReadOnly();
+            }
+            if (!new File(dir, meta(dir).getString("libraryName")).isFile())
+                throw new IOException("المكتبة المذكورة في meta.json غير موجودة");
+        } catch (Exception e) {
+            remove(dir);
+            throw e;
+        } finally {
+            zip.close();
+        }
+    }
+
+    private static void remove(File dir) {
+        File[] files = dir.listFiles();
+        if (files != null) for (File f : files) f.delete();
+        dir.delete();
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        if (request != PICK_ZIP || result != RESULT_OK || data == null) return;
+        try {
+            Uri uri = data.getData();
+            install(getContentResolver().openInputStream(uri),
+                    new File(driversDir(), "1-" + System.currentTimeMillis()));
+            logFile().delete();
+            showIntro();
+            toast("أضيف الدرايفر");
+        } catch (Exception e) {
+            toast("ملف غير صالح: " + e.getMessage());
+        }
+    }
+
+    private void startBench() {
+        if (running) return;
+        running = true;
+        start.setEnabled(false);
+        add.setEnabled(false);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        logFile().delete();
+        out.setText("");
+
+        final ArrayList<String> names = new ArrayList<String>();
+        final ArrayList<String> paths = new ArrayList<String>();
+        names.add("Qualcomm (الجهاز)");
+        paths.add(null);
+        for (File d : drivers()) {
+            try {
+                paths.add(new File(d, meta(d).getString("libraryName")).getAbsolutePath());
+                names.add(driverName(d));
+            } catch (Exception e) {
+                toast("تخطّي درايفر تالف");
+            }
+        }
+        new Thread() {
+            @Override
+            public void run() {
+                onLine(Build.MODEL + " | " + Build.HARDWARE + " | Android " + Build.VERSION.RELEASE
+                        + " | " + Build.DISPLAY);
+                MainActivity.this.run(names.toArray(new String[0]), paths.toArray(new String[0]),
+                        ROUNDS, PAUSE_SECONDS);
+                onLine("انتهى الفحص");
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        running = false;
+                        start.setEnabled(true);
+                        add.setEnabled(true);
+                        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    }
+                });
+            }
+        }.start();
+    }
+
+    /** Called from native code. Every line is saved at once so a driver crash keeps the log. */
+    void onLine(String line) {
+        if (line.startsWith("== ")) {
+            Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (b != null) line += "  [حرارة البطارية " +
+                    b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10.0 + "°]";
+        }
+        final String text = line + "\n";
+        try {
+            FileOutputStream o = new FileOutputStream(logFile(), true);
+            try { o.write(text.getBytes("UTF-8")); } finally { o.close(); }
+        } catch (IOException ignored) {
+            // The screen still shows the line.
+        }
+        runOnUiThread(new Runnable() {
+            public void run() {
+                out.append(text);
+                scroll.post(new Runnable() {
+                    public void run() { scroll.fullScroll(View.FOCUS_DOWN); }
+                });
+            }
+        });
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (running) toast("الفحص يعمل، انتظر حتى ينتهي");
+        else super.onBackPressed();
+    }
+
+    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+}

@@ -1,0 +1,12 @@
+#ifndef BENCH_H
+#define BENCH_H
+#define BENCH_MAX_DRIVERS 8
+typedef struct {
+   const char *name;
+   const char *path; /* NULL = the phone's own Vulkan driver */
+} bench_driver;
+typedef void (*bench_emit)(const char *line, void *user);
+/* scale: 1.0 on the phone; smaller values shrink the workload for host testing. */
+void bench_run(const bench_driver *drivers, int count, int rounds, int pause_s,
+               float scale, bench_emit emit, void *user);
+#endif
