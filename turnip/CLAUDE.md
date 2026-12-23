@@ -141,10 +141,14 @@ predicates: حلقة شيدر الرسم 4.70←1.42 (0.83). حلقة بجسم �
 `prefer_sysmem` (drirc لـ DXVK/VKD3D)، فيلزم هناك `TU_AUTOTUNE_ALGO=bandwidth`. لم يُختبر بلعبة ولا dEQP.
 التطبيق 2.2 يقارن: المعدّل، والأصلي (الإعدادان مطفآن)، وprofiled، مع اختبارَي تمريرات خفيفة.
 
-## التقاط أوامر الدرايفر (التطبيق 2.3)
+## التقاط أوامر الدرايفر (التطبيق 2.4)
 زر «التقط أوامر Qualcomm»: يعترض `ioctl` لمكتبات gsl/adreno/freedreno داخل العملية (`jni/capture.c`)، ويكتب
 `qcom-*.rd` و`turnip-*.rd` (passes, loop, texture, geometry) في zip بمجلد التنزيلات.
 الفك: `ninja -C ~/turnip-work/build-host` بعد `meson configure -Dtools=freedreno,drm-shim`، ثم
 `RNN_PATH=~/turnip-work/src/src/freedreno/registers cffdump file.rd`.
 جُرّب هنا: كاتب الملف (يقرؤه cffdump) واعتراض ioctl على libvulkan_freedreno. **لم يُجرَّب** مع KGSL على الهاتف.
 المخازن الأكبر من 8 MB تُتخطى. بناء `jni/host_main.c` صار يحتاج `jni/capture.c`.
+- 2.3 على الهاتف: الاعتراض نجح (Qualcomm يرسل بـ `IOCTL_KGSL_GPU_COMMAND`) لكن لم يُنسخ أي مخزن.
+  السبب من سورس النواة (LineageOS/android_kernel_qcom_sm8750-modules، `kgsl.c`): `kgsl_mmap` يصفّر
+  `vma->vm_pgoff`، فلا يدل `/proc/self/maps` على رقم المخزن، و`GPUOBJ_INFO` لا يعيد عنوان المعالج المركزي.
+  2.4 يعدّ المخازن برقمها ويربط كلًا منها ربطًا ثانيًا (مخازن SVM تُقرأ من عنوانها). ملف `.rd.txt` يسرد كل مخزن.

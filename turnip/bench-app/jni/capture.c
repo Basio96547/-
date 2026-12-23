@@ -24,13 +24,16 @@
 /* Section types of the .rd format (freedreno/common/redump.h). */
 enum { RD_CMD = 2, RD_GPUADDR = 3, RD_CMDSTREAM_ADDR = 6, RD_BUFFER_CONTENTS = 12, RD_CHIP_ID = 14 };
 
-#define MAX_BUFFER (8u << 20) /* larger mappings are images, not commands or shaders */
+#define MAX_BUFFER (8u << 20) /* larger objects are images, not commands or shaders */
+#define MAX_ID 8192
 #define MAX_SUBMITS 4
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static int out = -1;
+static FILE *list; /* what was found for each object, next to the capture */
 static struct {
-   unsigned submits, ibs, buffers, large, unreadable, unknown;
+   unsigned submits, ibs, buffers, large, unreadable;
+   int info_error;
    unsigned long long bytes;
    unsigned seen[256]; /* calls per KGSL ioctl number */
 } stats;
@@ -59,42 +62,71 @@ static void address_section(uint32_t type, uint64_t addr, uint32_t size) {
    section(type, v, sizeof(v));
 }
 
-/* Writes every KGSL mapping of this process: command streams, state and shaders
- * are all written by the CPU, so the driver keeps them mapped. */
-static void dump_buffers(int fd) {
+/* Whether [addr, addr+size) is readable memory of this process. */
+static int is_mapped(uint64_t addr, uint64_t size) {
    FILE *maps = fopen("/proc/self/maps", "r");
-   if (!maps) return;
-   char line[512];
-   unsigned long page = (unsigned long)sysconf(_SC_PAGESIZE);
-   while (fgets(line, sizeof(line), maps)) {
-      unsigned long start, end, offset;
-      char perms[8], path[256] = "";
-      if (sscanf(line, "%lx-%lx %7s %lx %*s %*s %255s", &start, &end, perms, &offset, path) < 5 ||
-          !strstr(path, "kgsl"))
+   if (!maps) return 0;
+   char line[512], perms[8];
+   uint64_t start, end, upto = addr;
+   while (upto < addr + size && fgets(line, sizeof(line), maps))
+      if (sscanf(line, "%" SCNx64 "-%" SCNx64 " %7s", &start, &end, perms) == 3 && perms[0] == 'r' &&
+          start <= upto && end > upto)
+         upto = end;
+   fclose(maps);
+   return upto >= addr + size;
+}
+
+/* Writes every buffer object the process owns. /proc/self/maps does not tell
+ * which object a mapping is (KGSL clears the offset after mmap), so ask for the
+ * objects by id and map each one a second time. SVM objects refuse that, but
+ * their CPU address is their GPU address. */
+static void dump_buffers(int fd) {
+   long page = sysconf(_SC_PAGESIZE);
+   for (unsigned id = 1; id < MAX_ID; id++) {
+      struct kgsl_gpuobj_info info = { .id = id };
+      if (ioctl(fd, IOCTL_KGSL_GPUOBJ_INFO, &info)) {
+         if (errno != EINVAL && errno != ENOENT && !stats.info_error) stats.info_error = errno;
          continue;
-      uint64_t size = end - start, addr = 0;
-      struct kgsl_gpuobj_info info = { .id = (unsigned)(offset / page) };
-      if (info.id && ioctl(fd, IOCTL_KGSL_GPUOBJ_INFO, &info) == 0 && info.gpuaddr) {
-         addr = info.gpuaddr;
-         if (info.size && info.size < size) size = info.size;
-      } else {
-         struct kgsl_gpumem_get_info get = { .gpuaddr = start };
-         if (ioctl(fd, IOCTL_KGSL_GPUMEM_GET_INFO, &get) == 0 && get.gpuaddr) addr = get.gpuaddr;
       }
-      if (!addr) stats.unknown++;
-      else if (perms[0] != 'r') stats.unreadable++;
-      else if (size > MAX_BUFFER) stats.large++;
-      else {
-         address_section(RD_GPUADDR, addr, (uint32_t)size);
-         if (section(RD_BUFFER_CONTENTS, (const void *)start, (uint32_t)size)) {
+      const char *how = "mmap";
+      void *map = MAP_FAILED;
+      const void *data = NULL;
+      int error = 0;
+      if (!info.gpuaddr || !info.size || !info.va_len) {
+         how = "no-address";
+      } else if (info.size > MAX_BUFFER) {
+         how = "large";
+         stats.large++;
+      } else if (info.flags & KGSL_MEMFLAGS_USE_CPU_MAP) {
+         how = "svm";
+         if (is_mapped(info.gpuaddr, info.size)) data = (const void *)(uintptr_t)info.gpuaddr;
+         else stats.unreadable++;
+      } else {
+         map = mmap(NULL, info.size, PROT_READ, MAP_SHARED, fd, (off_t)id * page);
+         if (map == MAP_FAILED) {
+            error = errno;
             stats.unreadable++;
          } else {
-            stats.buffers++;
-            stats.bytes += size;
+            data = map;
          }
       }
+      if (data) {
+         off_t at = lseek(out, 0, SEEK_CUR);
+         address_section(RD_GPUADDR, info.gpuaddr, (uint32_t)info.size);
+         if (section(RD_BUFFER_CONTENTS, data, (uint32_t)info.size)) {
+            error = errno;
+            stats.unreadable++;
+            if (at >= 0 && !ftruncate(out, at)) lseek(out, at, SEEK_SET);
+         } else {
+            stats.buffers++;
+            stats.bytes += info.size;
+         }
+      }
+      if (map != MAP_FAILED) munmap(map, info.size);
+      if (list && stats.submits == 1)
+         fprintf(list, "id %u gpu %llx size %llu flags %llx %s error %d\n", id, (unsigned long long)info.gpuaddr,
+                 (unsigned long long)info.size, (unsigned long long)info.flags, how, error);
    }
-   fclose(maps);
 }
 
 static void record(int fd, unsigned long request, void *arg) {
@@ -206,6 +238,9 @@ int capture_start(const char *path, unsigned long long chip_id) {
    memset(&stats, 0, sizeof(stats));
    out = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
    if (out >= 0) {
+      char name[600];
+      snprintf(name, sizeof(name), "%s.txt", path);
+      list = fopen(name, "w");
       uint64_t id = chip_id;
       section(RD_CHIP_ID, &id, sizeof(id));
       section(RD_CMD, "bench", 6);
@@ -218,9 +253,11 @@ void capture_stop(char *report, size_t size) {
    pthread_mutex_lock(&lock);
    if (out >= 0) close(out);
    out = -1;
-   int n = snprintf(report, size, "إرسالات %u، قوائم أوامر %u، مخازن %u (%llu KB)، كبيرة %u، مجهولة %u، غير مقروءة %u | ioctl:",
-                    stats.submits, stats.ibs, stats.buffers, stats.bytes >> 10, stats.large, stats.unknown,
-                    stats.unreadable);
+   if (list) fclose(list);
+   list = NULL;
+   int n = snprintf(report, size, "إرسالات %u، قوائم أوامر %u، مخازن %u (%llu KB)، كبيرة %u، غير مقروءة %u، خطأ %d | ioctl:",
+                    stats.submits, stats.ibs, stats.buffers, stats.bytes >> 10, stats.large, stats.unreadable,
+                    stats.info_error);
    for (int i = 0; i < 256 && n > 0 && (size_t)n < size; i++)
       if (stats.seen[i]) n += snprintf(report + n, size - n, " %02x×%u", i, stats.seen[i]);
    pthread_mutex_unlock(&lock);
