@@ -1,0 +1,48 @@
+From a7c8db7303be975ef65875db95d8d68f2d116218 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 07:03:35 +0000
+Subject: [PATCH] tu: a830 diagnostic to keep the CCU across render pass
+ barriers
+
+TU_A8XX_KEEP_CCU=1 turns the barrier's CCU invalidations into cleans. Not
+correct in general (an image written through the color cache and read through
+the depth cache would be stale); off by default, only for measuring the cost.
+---
+ src/freedreno/vulkan/tu_cmd_buffer.cc | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index febf0fa..f84c1e8 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -6975,8 +6975,27 @@ tu_subpass_barrier(struct tu_cmd_buffer *cmd_buffer,
+          dst_flags |= TU_ACCESS_UCHE_READ;
+    }
+ 
++   const BITMASK_ENUM(tu_cmd_flush_bits) before = cache->flush_bits;
+    tu_flush_for_access<CHIP>(cmd_buffer->device, cache, src_flags, dst_flags);
+ 
++   /* Diagnostic, not correct in general: keep the CCU contents across a
++    * render pass barrier (clean instead of invalidate), to measure what the
++    * invalidation costs. Invalidations from CCU mode switches are untouched.
++    */
++   static int keep_ccu = -1;
++   if (keep_ccu < 0)
++      keep_ccu = debug_get_bool_option("TU_A8XX_KEEP_CCU", false);
++   if (CHIP >= A8XX && keep_ccu) {
++      if ((cache->flush_bits & ~before) & TU_CMD_FLAG_CCU_INVALIDATE_COLOR) {
++         cache->flush_bits &= ~TU_CMD_FLAG_CCU_INVALIDATE_COLOR;
++         cache->flush_bits |= TU_CMD_FLAG_CCU_CLEAN_COLOR;
++      }
++      if ((cache->flush_bits & ~before) & TU_CMD_FLAG_CCU_INVALIDATE_DEPTH) {
++         cache->flush_bits &= ~TU_CMD_FLAG_CCU_INVALIDATE_DEPTH;
++         cache->flush_bits |= TU_CMD_FLAG_CCU_CLEAN_DEPTH;
++      }
++   }
++
+    enum tu_stage src_stage = vk2tu_src_stage(cmd_buffer->device, src_stage_vk);
+    enum tu_stage dst_stage = vk2tu_dst_stage(cmd_buffer->device, dst_stage_vk);
+    tu_flush_for_stage<CHIP>(cmd_buffer->device, cache, src_stage, dst_stage,
+-- 
+2.43.0
+
