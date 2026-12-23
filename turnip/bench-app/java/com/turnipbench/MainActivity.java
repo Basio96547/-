@@ -56,7 +56,8 @@ public class MainActivity extends Activity {
     private static final String[][] VARIANTS = {
         // the shader cache would hand one variant the shaders built by another
         {"", "MESA_SHADER_CACHE_DISABLE=true", "base"},
-        {" | إبقاء المخبأ", "MESA_SHADER_CACHE_DISABLE=true;TU_A8XX_KEEP_CCU=1", "base"},
+        {" | ذاكرة مخبأة",
+         "MESA_SHADER_CACHE_DISABLE=true;tu_override_uncached_as_cache_coherent=true", "base"},
     };
 
     @Override

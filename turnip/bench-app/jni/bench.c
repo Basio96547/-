@@ -92,6 +92,7 @@ typedef struct {
    double median[T_COUNT][MAX_ROUNDS], p95[T_COUNT][MAX_ROUNDS];
    unsigned low_mhz[T_COUNT]; /* lowest GPU clock read after this test; 0 unknown */
    int runs, failed;
+   unsigned cached, buffers; /* large GPU buffers while the tests run */
    int subgroup;      /* 1 pass, 0 fail, -1 unsupported */
    double compute_diff; /* largest relative difference of compute output; -1 unknown */
    checks_report checks;
@@ -936,6 +937,7 @@ void bench_run(const bench_driver *drivers, int count, int rounds, int pause_s, 
          ctx c;
          memset(&c, 0, sizeof(c));
          int err = setup(&c, gipa[i], scale);
+         capture_count_cached(&res[i].cached, &res[i].buffers);
          if (!err) err = run_once(&c, &res[i], r, reference, i == 0);
          if (err) res[i].failed = 1;
          else res[i].runs |= 1 << r;
@@ -974,6 +976,7 @@ void bench_run(const bench_driver *drivers, int count, int rounds, int pause_s, 
       if (res[i].checks.total)
          say("  فحص الصحة: %d/%d%s", res[i].checks.passed, res[i].checks.total, res[i].checks.text);
       say("  فحص subgroup: %s", res[i].subgroup == 1 ? "ناجح" : res[i].subgroup == 0 ? "فاشل" : "لم يُجرَ");
+      if (res[i].buffers) say("  مخازن كبيرة مخبأة: %u من %u", res[i].cached, res[i].buffers);
       if (i && res[i].compute_diff >= 0)
          say("  أكبر فرق في ناتج compute عن الأول: %.6f%%", res[i].compute_diff * 100);
       if (i && res[i].image_diff >= 0) say("  اختلاف الصورة عن الأول: %.3f%% من البكسلات", res[i].image_diff);

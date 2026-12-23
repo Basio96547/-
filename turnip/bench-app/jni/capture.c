@@ -76,6 +76,22 @@ static int is_mapped(uint64_t addr, uint64_t size) {
    return upto >= addr + size;
 }
 
+int capture_count_cached(unsigned *cached, unsigned *total) {
+   *cached = *total = 0;
+   int fd = open("/dev/kgsl-3d0", O_RDWR | O_CLOEXEC);
+   if (fd < 0) return 0;
+   for (unsigned id = 1; id < MAX_ID; id++) {
+      struct kgsl_gpuobj_info info = { .id = id };
+      if (ioctl(fd, IOCTL_KGSL_GPUOBJ_INFO, &info) || info.size < 1 << 20 ||
+          (info.flags & KGSL_MEMTYPE_MASK) >> KGSL_MEMTYPE_SHIFT == KGSL_MEMTYPE_SURFACE)
+         continue;
+      ++*total;
+      if (info.flags & KGSL_MEMFLAGS_IOCOHERENT) ++*cached;
+   }
+   close(fd);
+   return 1;
+}
+
 /* Writes every buffer object the process owns. /proc/self/maps does not tell
  * which object a mapping is (KGSL clears the offset after mmap), so ask for the
  * objects by id and map each one a second time. SVM objects refuse that, but

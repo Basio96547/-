@@ -10,4 +10,7 @@ int capture_hook(char *report, size_t size);
 /* Records the submissions made between these two calls into path. */
 int capture_start(const char *path, unsigned long long chip_id);
 void capture_stop(char *report, size_t size);
+/* Counts this process's GPU buffers of 1 MB or more, window surfaces aside, and
+ * how many of them are mapped cached and IO-coherent. 0 if KGSL is missing. */
+int capture_count_cached(unsigned *cached, unsigned *total);
 #endif
