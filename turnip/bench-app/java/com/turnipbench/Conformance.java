@@ -50,7 +50,7 @@ final class Conformance {
     private final File program, shim, hardware, dir;
     private final Log log;
 
-    /** dir holds cases.txt and the data files of the tests. */
+    /** dir holds the lists of cases and the data files of the tests. */
     Conformance(File libs, File dir, Log log) {
         program = new File(libs, "libdeqp-vk.so");
         shim = new File(libs, "libturnip-shim.so");
@@ -59,22 +59,22 @@ final class Conformance {
         this.log = log;
     }
 
-    /** lib null means the phone's own driver. ours and clean index the lists. */
-    void run(List<String> names, List<String> libs, int ours, int clean, long budgetMs) throws IOException {
+    /** list is a file in dir. lib null means the phone's own driver. ours and clean index names. */
+    void run(String title, String list, List<String> names, List<String> libs, int ours, int clean, long budgetMs) throws IOException {
         List<Driver> drivers = new ArrayList<Driver>();
         for (int i = 0; i < names.size(); i++) drivers.add(new Driver(names.get(i), libs.get(i)));
-        List<String> cases = readCases();
+        List<String> cases = readCases(list);
         long start = System.currentTimeMillis();
         int used = 0;
         while (used < cases.size() && System.currentTimeMillis() - start < budgetMs) {
             List<String> chunk = cases.subList(used, Math.min(used + CHUNK, cases.size()));
             for (Driver d : drivers) {
-                log.status("اختبارات Vulkan الرسمية: " + used + " من " + cases.size() + " — " + d.name);
+                log.status(title + ": " + used + " من " + cases.size() + " — " + d.name);
                 runCases(d, chunk);
             }
             used += chunk.size();
         }
-        log.line("===== اختبارات Vulkan الرسمية (dEQP): " + used + " اختبار لكل درايفر =====");
+        log.line("===== " + title + " (dEQP): " + used + " اختبار لكل درايفر =====");
         for (Driver d : drivers) {
             if (d.broken != null) log.line("⚠ " + d.name + ": " + d.broken);
             TreeMap<String, Integer> count = new TreeMap<String, Integer>();
@@ -228,10 +228,10 @@ final class Conformance {
         }
     }
 
-    private List<String> readCases() throws IOException {
+    private List<String> readCases(String list) throws IOException {
         List<String> cases = new ArrayList<String>();
         BufferedReader in = new BufferedReader(new InputStreamReader(
-                new FileInputStream(new File(dir, "cases.txt")), "UTF-8"));
+                new FileInputStream(new File(dir, list)), "UTF-8"));
         try {
             for (String line; (line = in.readLine()) != null; ) if (line.length() > 0) cases.add(line);
         } finally { in.close(); }

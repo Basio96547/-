@@ -39,11 +39,11 @@ public class MainActivity extends Activity {
     private static final int PAUSE_SECONDS = 5;
     private static final long CONFORMANCE_MS = 15 * 60 * 1000;
     private static final int SOAK_SECONDS = 5 * 60;
-    private static final int BENCH = 0, FULL = 1, INSPECT = 2, CAPTURE = 3;
+    private static final int BENCH = 0, FULL = 1, INSPECT = 2, CAPTURE = 3, TEXTURES = 4;
 
     private TextView out, status;
     private ScrollView scroll;
-    private Button full, start, add, look;
+    private Button textures, full, start, add, look;
     private volatile boolean running;
 
     private native void run(String[] names, String[] paths, String[] envs, int rounds, int pauseSeconds);
@@ -73,7 +73,10 @@ public class MainActivity extends Activity {
         root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         root.setFitsSystemWindows(true);
         root.setPadding(32, 32, 32, 32);
-        full = button(root, "الاختبار الشامل النهائي (نحو 30 دقيقة)", new View.OnClickListener() {
+        textures = button(root, "فحص الخامات", new View.OnClickListener() {
+            public void onClick(View v) { startBench(TEXTURES); }
+        });
+        full = button(root, "الاختبار الشامل النهائي (نحو 40 دقيقة)", new View.OnClickListener() {
             public void onClick(View v) { startBench(FULL); }
         });
         start = button(root, "فحص السرعة فقط", new View.OnClickListener() {
@@ -243,6 +246,7 @@ public class MainActivity extends Activity {
     private void startBench(final int mode) {
         if (running) return;
         running = true;
+        textures.setEnabled(false);
         full.setEnabled(false);
         start.setEnabled(false);
         add.setEnabled(false);
@@ -269,7 +273,7 @@ public class MainActivity extends Activity {
                 }
                 // Mesa reads these options once per loaded library, so each
                 // variant gets its own copy of the file.
-                for (int v = 0; v < (mode == FULL ? VARIANTS.length : 1); v++) {
+                for (int v = 0; v < (mode == FULL || mode == TEXTURES ? VARIANTS.length : 1); v++) {
                     File source = lib;
                     String name = driverName(d);
                     if (!VARIANTS[v][2].equals("base")) {
@@ -301,9 +305,11 @@ public class MainActivity extends Activity {
                 String[] e = envs.toArray(new String[0]);
                 if (mode == CAPTURE) saveCapture(n, p);
                 else if (mode == INSPECT) MainActivity.this.inspect(n, p);
-                else MainActivity.this.run(n, p, e, ROUNDS, PAUSE_SECONDS);
+                else if (mode != TEXTURES) MainActivity.this.run(n, p, e, ROUNDS, PAUSE_SECONDS);
+                if (mode == FULL || mode == TEXTURES)
+                    conformance("فحص الخامات", "textures.txt", names, paths);
                 if (mode == FULL) {
-                    conformance(names, paths);
+                    conformance("اختبارات Vulkan الرسمية", "cases.txt", names, paths);
                     setStatus("اختبار الثبات: 5 دقائق");
                     soak(n, p, e, 1, SOAK_SECONDS);
                     setStatus("");
@@ -312,6 +318,7 @@ public class MainActivity extends Activity {
                 runOnUiThread(new Runnable() {
                     public void run() {
                         running = false;
+                        textures.setEnabled(true);
                         full.setEnabled(true);
                         start.setEnabled(true);
                         add.setEnabled(true);
@@ -325,14 +332,14 @@ public class MainActivity extends Activity {
     }
 
     /** The official Vulkan tests on the phone's driver, ours and Mesa without patches. */
-    private void conformance(ArrayList<String> names, ArrayList<String> paths) {
+    private void conformance(String title, String list, ArrayList<String> names, ArrayList<String> paths) {
         try {
             File dir = new File(getFilesDir(), "cts");
             unpack(getAssets().open("cts.zip"), dir);
             new Conformance(new File(getApplicationInfo().nativeLibraryDir), dir, new Conformance.Log() {
                 public void line(String text) { onLine(text); }
                 public void status(String text) { setStatus(text); }
-            }).run(names.subList(0, 3), paths.subList(0, 3), 1, 2, CONFORMANCE_MS);
+            }).run(title, list, names.subList(0, 3), paths.subList(0, 3), 1, 2, CONFORMANCE_MS);
         } catch (Exception e) {
             onLine("تعذرت اختبارات Vulkan الرسمية: " + e);
         }

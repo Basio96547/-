@@ -4,9 +4,9 @@ build and the APK to a fraction. Usage: trim-cts.py <VK-GL-CTS> (run once)"""
 import re, sys
 
 GROUPS = ('memory pipeline glsl renderpasses ubo ssbo query_pool draw compute '
-          'synchronization synchronization2 subgroups memory_model').split()
+          'synchronization synchronization2 subgroups memory_model api image texture').split()
 LIBS = ('pipeline shaderrender shaderexecutor memory ubo ssbo query-pool draw compute synchronization '
-        'render-pass subgroups memory-model custom-instances-devices-util').split()
+        'render-pass subgroups memory-model api image texture ycbcr wsi custom-instances-devices-util').split()
 root = sys.argv[1] + '/external/vulkancts/modules/vulkan/'
 
 path = root + 'vktTestPackage.cpp'

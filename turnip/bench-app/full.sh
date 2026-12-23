@@ -46,6 +46,7 @@ ninja -C "$CTS/build" deqp-vk >> "$FULL/cts.log"
 rm -rf "$FULL/data" "$FULL/cts.zip"
 mkdir -p "$FULL/data"
 python3 "$HERE/pick-cases.py" "$CTS/src/external/vulkancts/mustpass/main/vk-default" > "$FULL/data/cases.txt"
+python3 "$HERE/pick-cases.py" "$CTS/src/external/vulkancts/mustpass/main/vk-default" textures > "$FULL/data/textures.txt"
 cp -r "$CTS/src/external/vulkancts/data/vulkan" "$FULL/data/vulkan"
 rm -rf "$FULL/data/vulkan/video"
 (cd "$FULL/data" && zip -q -r -X "$FULL/cts.zip" .)
