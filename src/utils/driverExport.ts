@@ -150,7 +150,7 @@ export function generateMesonCrossFile(profile: GpuDriverProfile): string {
     '[host_machine]',
     "system = 'android'",
     "cpu_family = 'aarch64'",
-    "cpu = 'cortex-x4'",
+    "cpu = 'generic'",
     "endian = 'little'",
     '',
     `# Recommended NDK build version: ${ndkVer}`,
@@ -444,7 +444,7 @@ export function generateExportFiles(profile: GpuDriverProfile): ExportedFile[] {
       filename: 'android-arm64-ndk27.cross',
       language: 'text',
       label: 'ملف Meson Cross-File',
-      description: 'إعداد المترجم المتقاطع ARM64 بضبط -O3 و-march=armv9-a وأحدث Clang من Android NDK.',
+      description: 'إعداد المترجم المتقاطع ARM64 بضبط -O3 و-march=armv8.7-a (بدون SVE) وأحدث Clang من Android NDK.',
       content: generateMesonCrossFile(profile),
     },
     {

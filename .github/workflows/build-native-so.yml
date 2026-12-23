@@ -1,0 +1,151 @@
+name: Build Snapdragon 8 Elite Native .so Drivers
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      build_turnip:
+        description: 'Also build upstream Mesa Turnip libvulkan_freedreno.so (takes ~10-15 min)'
+        required: false
+        default: 'true'
+      mesa_ref:
+        description: 'Mesa git branch or tag to build (e.g. main, mesa-25.1.0)'
+        required: false
+        default: 'main'
+
+jobs:
+  host-tests:
+    name: Compile Linux .so & Run Native C Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build native .so libraries, CLI & run tests
+        run: |
+          chmod +x native/build-so-linux.sh
+          ./native/build-so-linux.sh
+
+  android-arm64-so:
+    name: Cross-Compile Android ARM64 .so (NDK r27c)
+    needs: host-tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Android NDK r27c
+        uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r27c
+          add-to-path: false
+
+      - name: Build & strip ARM64 .so drivers + CLI
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          chmod +x native/build-so-android.sh
+          ./native/build-so-android.sh
+
+      - name: Verify ARM64 .so 16KB alignment & zero SVE instructions
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          READELF="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          OBJDUMP="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
+          for so in native/build/android-arm64/*.so; do
+            echo "Checking ${so}..."
+            "${READELF}" -l "${so}" | grep -E "LOAD" | grep -q "0x4000" || {
+              echo "ERROR: ${so} is NOT 16KB (0x4000) page-aligned!"
+              "${READELF}" -l "${so}"
+              exit 1
+            }
+            if "${OBJDUMP}" -d "${so}" | grep -qE "\b(ptrue|whilelt|whilelo|ld1w|st1w|fmla\s+z[0-9]|fadd\s+z[0-9]|mov\s+z[0-9])"; then
+              echo "ERROR: SVE instruction detected in ${so} — would SIGILL on SM8750 ARMv8.7-A!"
+              exit 1
+            fi
+          done
+          echo "PASS: All native ARM64 .so libraries are 16KB-aligned and SVE-free."
+
+      - name: Build upstream Mesa Turnip libvulkan_freedreno.so
+        if: ${{ github.event.inputs.build_turnip == 'true' || github.event_name == 'push' }}
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          MESA_REF: ${{ github.event.inputs.mesa_ref || 'main' }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y meson ninja-build python3-mako bison flex glslang-tools zip pkg-config
+          git clone --depth=1 --branch "${MESA_REF}" https://gitlab.freedesktop.org/mesa/mesa.git /tmp/mesa
+          cat > /tmp/android-arm64.cross <<EOF
+          [binaries]
+          ar = '${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar'
+          c = ['${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang']
+          cpp = ['${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang++', '-fno-exceptions', '-fno-unwind-tables', '-static-libstdc++']
+          strip = '${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip'
+          c_ld = 'lld'
+          cpp_ld = 'lld'
+          pkg-config = '/usr/bin/pkg-config'
+
+          [built-in options]
+          c_args = ['-O3', '-march=armv8.7-a+fp16+bf16+i8mm+dotprod+crypto', '-D__ANDROID_API__=31', '-Wno-error']
+          cpp_args = ['-O3', '-march=armv8.7-a+fp16+bf16+i8mm+dotprod+crypto', '-D__ANDROID_API__=31', '-Wno-error']
+          c_link_args = ['-Wl,-z,max-page-size=16384']
+          cpp_link_args = ['-Wl,-z,max-page-size=16384']
+
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'generic'
+          endian = 'little'
+          EOF
+          meson setup /tmp/mesa-build /tmp/mesa \
+            --cross-file /tmp/android-arm64.cross \
+            -Dbuildtype=release -Db_ndebug=true \
+            -Dplatforms=android -Dplatform-sdk-version=31 -Dandroid-stub=true \
+            -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl \
+            -Degl=disabled -Dglx=disabled -Dllvm=disabled
+          ninja -C /tmp/mesa-build -j"$(nproc)"
+          LIB_TURNIP="/tmp/mesa-build/src/freedreno/vulkan/libvulkan_freedreno.so"
+          test -f "${LIB_TURNIP}"
+          "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded "${LIB_TURNIP}"
+
+          # 1. Include Turnip inside the ICD Wrapper ZIP for dladdr chaining
+          cp "${LIB_TURNIP}" native/build/AdrenoForge8E-arm64-so/
+          (cd native/build/AdrenoForge8E-arm64-so && zip -9 -r ../AdrenoForge8E-SM8750-ICD-Wrapper.zip libvulkan_freedreno.so)
+
+          # 2. Also emit a direct raw Turnip ZIP for emulators requiring libvulkan_freedreno.so directly
+          mkdir -p native/build/turnip-direct
+          cp "${LIB_TURNIP}" native/build/turnip-direct/libvulkan_freedreno.so
+          cat > native/build/turnip-direct/meta.json <<'METAEOF'
+          {
+            "schemaVersion": 1,
+            "name": "Mesa Turnip Adreno 830 Direct (SM8750)",
+            "description": "Upstream Mesa Turnip compiled with NDK r27c, ARMv8.7-A+fp16+bf16+i8mm+dotprod+crypto (NO SVE), 16KB page alignment & KGSL backend for Snapdragon 8 Elite (Oryon Phoenix L 4473MHz / M 3532MHz).",
+            "author": "AdrenoForge Lab",
+            "packageVersion": "2",
+            "vendor": "Mesa / Freedreno",
+            "driverVersion": "25.2.0-8elite-v87",
+            "minApi": 31,
+            "libraryName": "libvulkan_freedreno.so"
+          }
+          METAEOF
+          (cd native/build/turnip-direct && zip -9 -r ../AdrenoForge8E-Turnip-Direct.zip .)
+
+      - name: Write build summary
+        run: |
+          echo "### AdrenoForge 8E ARM64 Build Artifacts" >> "$GITHUB_STEP_SUMMARY"
+          ls -lh native/build/*.zip native/build/android-arm64/* >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload ICD Wrapper + Native .so ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: AdrenoForge8E-SM8750-ICD-Wrapper
+          path: native/build/AdrenoForge8E-SM8750-ICD-Wrapper.zip
+
+      - name: Upload Direct Mesa Turnip ZIP
+        if: ${{ github.event.inputs.build_turnip == 'true' || github.event_name == 'push' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: AdrenoForge8E-Turnip-Direct
+          path: native/build/AdrenoForge8E-Turnip-Direct.zip

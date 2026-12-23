@@ -62,7 +62,7 @@ export interface TurnipAdvancedConfig {
   mesaBranch: 'mesa_main_25_2' | 'turnip_a8xx_exp' | 'mesa_stable_25_1';
   ndkVersion: 'r27c' | 'r26d';
   ltoBuild: boolean;
-  marchTune: 'armv9-a+fp16+sve' | 'armv9-a+simd' | 'armv8.6-a';
+  marchTune: 'armv8.7-a+fp16+bf16+i8mm+dotprod+crypto' | 'armv8.7-a+simd' | 'armv8.6-a';
   lrzMode: LrzMode;
   descriptorMode: DescriptorMode;
   ubwcVersion: UbwcVersion;

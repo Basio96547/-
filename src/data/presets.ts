@@ -34,7 +34,7 @@ export const DEFAULT_TURNIP_CONFIG: TurnipAdvancedConfig = {
   mesaBranch: 'turnip_a8xx_exp',
   ndkVersion: 'r27c',
   ltoBuild: true,
-  marchTune: 'armv9-a+fp16+sve',
+  marchTune: 'armv8.7-a+fp16+bf16+i8mm+dotprod+crypto',
   lrzMode: 'full_fast_clear',
   descriptorMode: 'descriptor_buffer',
   ubwcVersion: 'ubwc_v5',
@@ -48,7 +48,7 @@ export const DEFAULT_TURNIP_CONFIG: TurnipAdvancedConfig = {
   ir3Fp16Promotion: true,
   ir3BindlessTex: true,
   tuBreadcrumbs: false,
-  shaderCacheMaxGb: 8,
+  shaderCacheMaxGb: 4,
   dxvkInvariantPosition: true,
   ir3DebugFlags: [],
   fdDevFeatures: [
@@ -75,7 +75,7 @@ export const SOC_SPECS = [
   { label: 'التردد الأقصى للـ GPU', value: '1100 MHz', detail: 'دقة تصنيع TSMC 3nm N3E' },
   { label: 'واجهات البرمجة المدعومة', value: 'Vulkan 1.3 · OpenGL ES 3.2', detail: 'Ray Query & Mesh Shaders' },
   { label: 'عرض نطاق الذاكرة', value: '84.8 GB/s · LPDDR5X', detail: '5300 MHz قناة رباعية' },
-  { label: 'معالج الأنوية Oryon V2', value: '2×4.32 + 6×3.53 GHz', detail: 'ذاكرة مخبئية L2 بحجم 24 MB' },
+  { label: 'معالج الأنوية Oryon Phoenix', value: '2×4.47 + 6×3.53 GHz', detail: 'ARMv8.7-A (بدون SVE) · governor: walt' },
 ];
 
 export const BACKEND_META: Record<

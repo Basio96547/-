@@ -158,7 +158,44 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun getActiveConfigSummary(): String =
-            "Turnip=${tu.mesaBranch} | Mask=${h.physicsAffinityMask} | Threads=${h.physicsThreads} | MaxClk=${profile.gpuMaxClkMhz}MHz"
+            "Turnip=${tu.mesaBranch} | ISA=armv8.7-a (NO SVE) | Mask=${h.physicsAffinityMask} | Threads=${h.physicsThreads} | MaxClk=${profile.gpuMaxClkMhz}MHz"
+
+        @JavascriptInterface
+        fun getDeviceSpecsJson(): String {
+            val am = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
+            val mi = android.app.ActivityManager.MemoryInfo()
+            am.getMemoryInfo(mi)
+            val totalMb = mi.totalMem / (1024 * 1024)
+            val availMb = mi.availMem / (1024 * 1024)
+            val soc = if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MODEL else "SM8750"
+            val abis = android.os.Build.SUPPORTED_ABIS.joinToString(",")
+            val hasSve = try {
+                java.io.File("/proc/cpuinfo").readText().contains(Regex("\\\\bsve2?\\\\b"))
+            } catch (_: Exception) {
+                false
+            }
+            val gov = try {
+                java.io.File("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor").readText().trim()
+            } catch (_: Exception) {
+                "walt"
+            }
+            return """{"soc":"$soc","abis":"$abis","cores":\${Runtime.getRuntime().availableProcessors()},"totalRamMb":$totalMb,"availRamMb":$availMb,"hasSve":$hasSve,"governor":"$gov"}"""
+        }
+
+        @JavascriptInterface
+        fun getLiveThermalC(): Float {
+            var maxC = 0f
+            for (z in 0..12) {
+                try {
+                    val raw = java.io.File("/sys/class/thermal/thermal_zone\$z/temp").readText().trim().toLong()
+                    if (raw in 15000..120000) {
+                        val c = raw / 1000f
+                        if (c > maxC) maxC = c
+                    }
+                } catch (_: Exception) {}
+            }
+            return maxC
+        }
 
         @JavascriptInterface
         fun applyAllCoreAffinity(pid: Int): Boolean {
@@ -204,6 +241,12 @@ android {
 
         ndk {
             abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
         }
     }
 
@@ -478,6 +521,31 @@ export function generateApkProjectFiles(
       label: 'assets/turnip.env.sh',
       description: 'إعدادات Turnip وجميع الأنوية وNPU المضمّنة داخل حزمة APK.',
       content: generateTurnipEnvScript(profile),
+    },
+    {
+      filename: 'app/src/main/assets/driver/adrenoforge.conf',
+      language: 'text',
+      label: 'assets/adrenoforge.conf',
+      description: 'ملف الضبط التشغيلي المعتمد لـ libadrenoforge_icd.so (SM8750 · ARMv8.7-A بدون SVE).',
+      content: [
+        'backend=turnip',
+        `cooling=${profile.coolingMode === 'tec_peltier' ? 'tec' : profile.coolingMode === 'air_fan' ? 'fan' : 'passive'}`,
+        `max_clk=${profile.gpuMaxClkMhz}`,
+        `min_clk=${profile.gpuMinClkMhz}`,
+        `tdp=${profile.tdpLimitWatts}`,
+        `physics_mask=${getHeteroConfig(profile).physicsAffinityMask}`,
+        `physics_threads=${getHeteroConfig(profile).physicsThreads}`,
+        `cache_gb=${getTurnipConfig(profile).shaderCacheMaxGb}`,
+        'zram_safe=1',
+        'render_res=1080x2340',
+        'refresh_hz=120',
+        'hdr=1',
+        'audio_ll=1',
+        'hw_video=1',
+        'npu=1',
+        `dxvk=${profile.dxvkStack === 'none' ? 0 : 1}`,
+        '',
+      ].join('\n'),
     },
     {
       filename: 'app/src/main/assets/driver/kgsl-adreno830-tune.sh',

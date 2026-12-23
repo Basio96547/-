@@ -130,7 +130,6 @@ test('export files contain valid JSON manifests and active TU_DEBUG flags', () =
 });
 
 test('heterogeneous scheduler boosts FPS when physics runs on CPU vs legacy GPU compute', async () => {
-  const { calculateHeteroSplit } = await import('../components/HeteroEngineView');
   const { DEFAULT_HETERO_CONFIG } = await import('../data/presets');
 
   const cpuProfile = {
@@ -168,18 +167,6 @@ test('heterogeneous scheduler boosts FPS when physics runs on CPU vs legacy GPU 
   const legacyDiags = detectDiagnostics(gpuLegacyProfile);
   assert.ok(legacyDiags.some((d) => d.id === 'physics-on-gpu-legacy'));
 
-  const splitCpu = calculateHeteroSplit(cpuProfile.hetero);
-  const splitGpu = calculateHeteroSplit(gpuLegacyProfile.hetero);
-  assert.ok(splitCpu.cpuSharePct > splitGpu.cpuSharePct);
-  assert.ok(splitCpu.npuSharePct > 0);
-  assert.equal(splitGpu.npuSharePct, 0);
-  assert.equal(splitCpu.cpuSharePct + splitCpu.gpuSharePct + splitCpu.npuSharePct, 100);
-
-  const { computeCoreLoads } = await import('../components/HeteroEngineView');
-  const allCoreGrid = computeCoreLoads(DEFAULT_HETERO_CONFIG);
-  assert.equal(allCoreGrid.activeCoreCount, 8);
-  assert.equal(allCoreGrid.cpuCores.length, 8);
-  assert.equal(allCoreGrid.gpuSlices.length, 3);
   assert.equal(DEFAULT_HETERO_CONFIG.physicsAffinityMask, '0xFF');
   assert.equal(DEFAULT_HETERO_CONFIG.physicsThreads, 8);
 

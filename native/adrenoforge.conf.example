@@ -1,0 +1,31 @@
+# AdrenoForge 8E Runtime Config (Verified SM8750 / Adreno 830 / ARMv8.7-A)
+# Place at: /data/local/tmp/adrenoforge.conf (or set AF_CONFIG_PATH)
+
+backend=turnip
+cooling=passive
+max_clk=960
+min_clk=320
+tdp=8.5
+
+# All 8 Oryon CPU cores: 6x Phoenix M (384-3532 MHz) + 2x Phoenix L (1017-4473 MHz), governor=walt
+physics_mask=0xFF
+physics_threads=8
+
+# Memory / Storage (12 GB RAM, 8.59 GB lzo-rle ZRAM, /data f2fs)
+cache_gb=4
+zram_safe=1
+
+# Display (Native 1440x3120 LTPO 10/24/30/48/60/80/120 Hz, HDR10/HLG/HDR10+)
+render_res=1080x2340
+refresh_hz=120
+hdr=1
+
+# Audio (48 kHz / 144 frames / low-latency, unprocessed disabled)
+audio_ll=1
+
+# Hardware Video Codec Hints (HW decode: AV1,VP9,HEVC,AVC | HW encode: HEVC,AVC)
+hw_video=1
+
+# Hexagon HTP NPU offload & DXVK translation hints (1=enabled, 0=disabled)
+npu=1
+dxvk=1
