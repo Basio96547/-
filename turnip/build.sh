@@ -54,7 +54,7 @@ git -C "$MESA" worktree add -q --detach "$SRC" "$MESA_COMMIT"
 # Patches are applied in the order listed in patches/series (empty = clean base).
 LABEL=""
 if [ -f "$SERIES" ]; then
-  LABEL=+fix
+  LABEL=+fix2
   while read -r p; do
     case "$p" in ''|'#'*) continue ;; esac
     git -C "$SRC" -c user.name=build -c user.email=build@localhost am -q "$HERE/patches/$p"
