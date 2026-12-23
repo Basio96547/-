@@ -566,6 +566,16 @@ static int run_once(ctx *c, result *res, int round, uint8_t **reference, int is_
    return 0;
 }
 
+static void set_driver_env(const char *env, int on) {
+   const char *eq = env ? strchr(env, '=') : NULL;
+   char name[64];
+   if (!eq || (size_t)(eq - env) >= sizeof(name)) return;
+   memcpy(name, env, eq - env);
+   name[eq - env] = 0;
+   if (on) setenv(name, eq + 1, 1);
+   else unsetenv(name);
+}
+
 void bench_run(const bench_driver *drivers, int count, int rounds, int pause_s, float scale,
                bench_emit emit, void *user) {
    g_emit = emit;
@@ -586,8 +596,15 @@ void bench_run(const bench_driver *drivers, int count, int rounds, int pause_s, 
          int i = r & 1 ? count - 1 - k : k;
          if ((r || k) && pause_s) sleep(pause_s);
          say("== جولة %d/%d: %s", r + 1, rounds, drivers[i].name);
-         if (!gipa[i]) gipa[i] = load_driver(&drivers[i]);
+         if (!gipa[i]) {
+            gipa[i] = load_driver(&drivers[i]);
+            /* A variant is only independent if the linker really loaded a second copy. */
+            for (int j = 0; gipa[i] && drivers[i].path && j < count; j++)
+               if (j != i && drivers[j].path && gipa[j] == gipa[i])
+                  say("⚠ %s لم يُحمَّل كنسخة منفصلة؛ نتيجته لا تعبّر عن إعداده", drivers[i].name);
+         }
          if (!gipa[i]) { res[i].failed = 1; continue; }
+         set_driver_env(drivers[i].env, 1);
          ctx c;
          memset(&c, 0, sizeof(c));
          int err = setup(&c, gipa[i], scale);
@@ -595,6 +612,7 @@ void bench_run(const bench_driver *drivers, int count, int rounds, int pause_s, 
          if (err) res[i].failed = 1;
          else res[i].runs |= 1 << r;
          teardown(&c);
+         set_driver_env(drivers[i].env, 0);
       }
    }
    free(reference);

@@ -40,7 +40,16 @@ public class MainActivity extends Activity {
     private Button start, add;
     private volatile boolean running;
 
-    private native void run(String[] names, String[] paths, int rounds, int pauseSeconds);
+    private native void run(String[] names, String[] paths, String[] envs, int rounds, int pauseSeconds);
+
+    /** Settings tried on the bundled driver: label and environment variable. */
+    private static final String[][] VARIANTS = {
+        {"", null},
+        {" | sysmem", "TU_DEBUG=sysmem"},
+        {" | gmem", "TU_DEBUG=gmem"},
+        {" | forcecb", "TU_DEBUG=forcecb"},
+        {" | autotune profiled", "TU_AUTOTUNE_ALGO=profiled"},
+    };
 
     @Override
     protected void onCreate(Bundle state) {
@@ -206,14 +215,29 @@ public class MainActivity extends Activity {
 
         final ArrayList<String> names = new ArrayList<String>();
         final ArrayList<String> paths = new ArrayList<String>();
+        final ArrayList<String> envs = new ArrayList<String>();
         names.add("Qualcomm (الجهاز)");
         paths.add(null);
+        envs.add(null);
         for (File d : drivers()) {
             try {
-                paths.add(new File(d, meta(d).getString("libraryName")).getAbsolutePath());
-                names.add(driverName(d));
+                File lib = new File(d, meta(d).getString("libraryName"));
+                if (!d.getName().equals("0-base")) {
+                    names.add(driverName(d));
+                    paths.add(lib.getAbsolutePath());
+                    envs.add(null);
+                    continue;
+                }
+                // Mesa reads these options once per loaded library, so each
+                // variant gets its own copy of the file.
+                for (int v = 0; v < VARIANTS.length; v++) {
+                    File copy = variantCopy(lib, v);
+                    names.add(driverName(d) + VARIANTS[v][0]);
+                    paths.add(copy.getAbsolutePath());
+                    envs.add(VARIANTS[v][1]);
+                }
             } catch (Exception e) {
-                toast("تخطّي درايفر تالف");
+                toast("تخطّي درايفر: " + e.getMessage());
             }
         }
         new Thread() {
@@ -222,7 +246,7 @@ public class MainActivity extends Activity {
                 onLine(Build.MODEL + " | " + Build.HARDWARE + " | Android " + Build.VERSION.RELEASE
                         + " | " + Build.DISPLAY);
                 MainActivity.this.run(names.toArray(new String[0]), paths.toArray(new String[0]),
-                        ROUNDS, PAUSE_SECONDS);
+                        envs.toArray(new String[0]), ROUNDS, PAUSE_SECONDS);
                 onLine("انتهى الفحص");
                 runOnUiThread(new Runnable() {
                     public void run() {
@@ -234,6 +258,20 @@ public class MainActivity extends Activity {
                 });
             }
         }.start();
+    }
+
+    private File variantCopy(File lib, int index) throws IOException {
+        File dir = new File(getFilesDir(), "variants/" + index);
+        remove(dir);
+        if (!dir.mkdirs()) throw new IOException("mkdir");
+        File copy = new File(dir, lib.getName());
+        InputStream in = new FileInputStream(lib);
+        try {
+            FileOutputStream o = new FileOutputStream(copy);
+            try { copy(in, o); } finally { o.close(); }
+        } finally { in.close(); }
+        copy.setReadOnly();
+        return copy;
     }
 
     /** Called from native code. Every line is saved at once so a driver crash keeps the log. */
