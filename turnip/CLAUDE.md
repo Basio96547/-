@@ -85,3 +85,14 @@ compute ‏16.79|19.38 — تعبئة 64 draw ‏5.97|5.79 — هندسة 64 dra
 هندسة 1 draw ‏8.35|11.68 — 64 pass ‏4.24|5.74 — ترجمة ‏115.7|84.6.
 فحص الداخل: انهار عند Qualcomm (أبلغ عن 8 executables دون ملئها؛ أُصلح في 1.4).
 compute عند Qualcomm: ‏47 تعليمة (ALU 11) مقابل 46 عند Turnip.
+
+## فحص الداخل (1.4) وتجربة الطاقة (1.5)
+أحجام الشيدرات متقاربة (Qualcomm/Turnip): compute ‏47/46، تعبئة VS ‏12/11 وFS ‏20/20، هندسة VS ‏66/68 وbinning ‏62/60.
+الإضافات: Qualcomm تنقصه مثل `VK_EXT_graphics_pipeline_library` (اختيارية في DXVK). إضافات swapchain في قائمة Qualcomm
+من محمّل Android لأن Turnip يُفحص مباشرة، فلا تُقارن.
+| الباتش | المصدر | السبب | النتيجة |
+|---|---|---|---|
+| experimental/0001 (`TU_KGSL_PWR_MAX=1`) | فكرة من Banners `apply_mtr_pwr_max.py`، وكودنا على `msm_kgsl.h` | فرضية التردد | لم تُقَس بعد |
+
+ملاحظة: ثوابت `apply_mtr_pwr_max.py` لا تطابق `msm_kgsl.h` (الخاصية 0x18 بدل 0x12، وبنية مختلفة).
+البناء التجريبي: `SERIES=$PWD/patches/series-exp OUT=~/turnip-work/out-exp ./build.sh` ثم `DRIVER_ZIP=... bench-app/build.sh`.

@@ -123,6 +123,21 @@ static void report_chip_id(void) {
 #endif
 }
 
+/* GPU clock as the kernel reports it, or 0 when apps may not read it. */
+static unsigned gpu_mhz(void) {
+   static const char *const path[] = { "/sys/class/kgsl/kgsl-3d0/gpuclk",
+                                       "/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq" };
+   for (int i = 0; i < 2; i++) {
+      FILE *f = fopen(path[i], "r");
+      if (!f) continue;
+      unsigned long long hz = 0;
+      int got = fscanf(f, "%llu", &hz);
+      fclose(f);
+      if (got == 1 && hz) return (unsigned)(hz / 1000000);
+   }
+   return 0;
+}
+
 static PFN_vkGetInstanceProcAddr load_driver(const bench_driver *d) {
    if (!d->path) {
       void *so = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
@@ -586,7 +601,10 @@ static int run_once(ctx *c, result *res, int round, uint8_t **reference, int is_
          res->median[t][round] = median_of(ms, SAMPLES);
          res->p95[t][round] = ms[SAMPLES * 95 / 100];
       }
-      say("  %s: %.2f ms (p95 %.2f)", test_name[t], res->median[t][round], res->p95[t][round]);
+      char clock[48] = "";
+      unsigned mhz = gpu_mhz(); /* read right after the last submission */
+      if (mhz) snprintf(clock, sizeof(clock), "  [GPU %u MHz]", mhz);
+      say("  %s: %.2f ms (p95 %.2f)%s", test_name[t], res->median[t][round], res->p95[t][round], clock);
    }
    if (round == 0) {
       res->subgroup = c->has_subgroup ? subgroup_check(c) : -1;

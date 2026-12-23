@@ -39,17 +39,22 @@ MESA=$WORK/mesa
 git -C "$MESA" cat-file -e "$MESA_COMMIT^{commit}" 2>/dev/null ||
   git -C "$MESA" fetch -q --depth 1 origin "$MESA_COMMIT"
 
-SRC=$WORK/src BUILD=$WORK/build OUT=$WORK/out
+# SERIES=patches/series-exp builds the experimental driver into its own folder.
+SERIES=${SERIES:-$HERE/patches/series}
+OUT=${OUT:-$WORK/out}
+SRC=$WORK/src BUILD=$WORK/build
 rm -rf "$SRC" "$BUILD" "$OUT"
 git -C "$MESA" worktree prune
 git -C "$MESA" worktree add -q --detach "$SRC" "$MESA_COMMIT"
 
 # Patches are applied in the order listed in patches/series (empty = clean base).
-if [ -f "$HERE/patches/series" ]; then
+LABEL=""
+if [ -f "$SERIES" ]; then
+  LABEL=+exp
   while read -r p; do
     case "$p" in ''|'#'*) continue ;; esac
     git -C "$SRC" -c user.name=build -c user.email=build@localhost am -q "$HERE/patches/$p"
-  done < "$HERE/patches/series"
+  done < "$SERIES"
 fi
 
 CCACHE=""
@@ -103,7 +108,7 @@ VERSION=$(cat "$SRC/VERSION")
 cat > "$OUT/meta.json" <<META
 {
   "schemaVersion": 1,
-  "name": "Turnip A830 $SHORT",
+  "name": "Turnip A830 $SHORT$LABEL",
   "description": "Mesa $VERSION $SHORT for Adreno 830 (KGSL)",
   "author": "local build",
   "packageVersion": "1",
@@ -113,6 +118,6 @@ cat > "$OUT/meta.json" <<META
   "libraryName": "vulkan.adreno.so"
 }
 META
-ZIP=$OUT/turnip-a830-$SHORT.zip
+ZIP=$OUT/turnip-a830-$SHORT$LABEL.zip
 (cd "$OUT" && zip -q -X "$ZIP" meta.json vulkan.adreno.so)
 sha256sum "$LIB" "$ZIP"

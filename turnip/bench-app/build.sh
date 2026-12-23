@@ -11,7 +11,7 @@ MESA=$WORK/src
 JAR=/usr/lib/android-sdk/platforms/android-23/android.jar
 B=$WORK/bench-app
 OUT=$HERE/../out
-ZIP=$(ls "$WORK"/out/turnip-a830-*.zip)
+ZIP=${DRIVER_ZIP:-$(ls "$WORK"/out/turnip-a830-*.zip)}
 
 rm -rf "$B"
 mkdir -p "$B"/{shaders,classes,apk/lib/arm64-v8a,apk/assets} "$OUT"

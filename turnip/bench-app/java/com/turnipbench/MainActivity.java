@@ -47,10 +47,7 @@ public class MainActivity extends Activity {
     /** Settings tried on the bundled driver: label and environment variable. */
     private static final String[][] VARIANTS = {
         {"", null},
-        {" | sysmem", "TU_DEBUG=sysmem"},
-        {" | gmem", "TU_DEBUG=gmem"},
-        {" | gmem+forcecb", "TU_DEBUG=gmem,forcecb"},
-        {" | autotune profiled", "TU_AUTOTUNE_ALGO=profiled"},
+        {" | أقصى تردد", "TU_KGSL_PWR_MAX=1"},
     };
 
     @Override
