@@ -32,7 +32,7 @@ public class MainActivity extends Activity {
     static { System.loadLibrary("bench"); }
 
     private static final int PICK_ZIP = 1;
-    private static final int ROUNDS = 1;
+    private static final int ROUNDS = 3;
     private static final int PAUSE_SECONDS = 5;
 
     private TextView out;
@@ -47,9 +47,12 @@ public class MainActivity extends Activity {
     /** Settings tried on the bundled driver: label and environment variable. */
     private static final String[][] VARIANTS = {
         {"", null},
-        {" | بلا scalar ALU", "FD_DEV_FEATURES=has_scalar_alu=0"},
-        {" | بلا scalar predicates", "FD_DEV_FEATURES=has_scalar_predicates=0"},
+        {" | السلوك الأصلي", "FD_DEV_FEATURES=has_scalar_predicates=1"},
+        {" | tune_small", "TU_AUTOTUNE_FLAGS=tune_small"},
+        {" | tune_small,big_gmem", "TU_AUTOTUNE_FLAGS=tune_small,big_gmem"},
+        {" | gmem", "TU_DEBUG=gmem"},
         {" | nolrz", "TU_DEBUG=nolrz"},
+        {" | بلا tex prefetch", "FD_DEV_FEATURES=has_fs_tex_prefetch=0"},
     };
 
     @Override
@@ -74,10 +77,10 @@ public class MainActivity extends Activity {
                 startActivityForResult(i, PICK_ZIP);
             }
         });
-        button(root, "نسخ النتائج", new View.OnClickListener() {
+        button(root, "نسخ الملخص", new View.OnClickListener() {
             public void onClick(View v) {
                 ClipboardManager c = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                c.setPrimaryClip(ClipData.newPlainText("results", out.getText()));
+                c.setPrimaryClip(ClipData.newPlainText("results", summary(out.getText().toString())));
                 toast("نُسخت");
             }
         });
@@ -129,6 +132,13 @@ public class MainActivity extends Activity {
     }
 
     private File driversDir() { return new File(getFilesDir(), "drivers"); }
+    /** The device header and the final table; everything if the run did not finish. */
+    private static String summary(String all) {
+        int table = all.lastIndexOf("===== ");
+        int rounds = all.indexOf("== ");
+        return table < 0 || rounds < 0 || rounds >= table ? all : all.substring(0, rounds) + all.substring(table);
+    }
+
     private File logFile() { return new File(getFilesDir(), "last-results.txt"); }
 
     private File[] drivers() {

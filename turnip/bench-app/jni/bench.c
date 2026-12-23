@@ -21,6 +21,20 @@
 #include "alu.comp.h"
 #include "compile.comp.h"
 #include "unrolled.comp.h"
+#include "body.comp.h"
+#include "loop.frag.h"
+#include "tex.vert.h"
+#include "tex.frag.h"
+#include "chk_int.comp.h"
+#include "chk_diverge.comp.h"
+#include "chk_uniform.comp.h"
+#include "chk_shared.comp.h"
+#include "chk_atomic.comp.h"
+#include "chk_subgroup.comp.h"
+#include "chk_pattern.frag.h"
+#include "chk_add.frag.h"
+#include "chk_depth.vert.h"
+#include "chk_depth.frag.h"
 #include "subgroup.comp.h"
 #include "fill.vert.h"
 #include "fill.frag.h"
@@ -45,32 +59,45 @@
    F(vkWaitForFences) F(vkQueueSubmit) F(vkDeviceWaitIdle) F(vkDestroyBuffer) F(vkFreeMemory) \
    F(vkDestroyImage) F(vkDestroyImageView) F(vkDestroyShaderModule) F(vkDestroyDescriptorSetLayout) \
    F(vkDestroyPipelineLayout) F(vkDestroyDescriptorPool) F(vkDestroyRenderPass) \
-   F(vkDestroyFramebuffer) F(vkDestroyCommandPool) F(vkDestroyFence)
+   F(vkDestroyFramebuffer) F(vkDestroyCommandPool) F(vkDestroyFence) \
+   F(vkCreateSampler) F(vkDestroySampler) F(vkCmdCopyBufferToImage)
 
 #define DECL(n) static PFN_##n n;
 INSTANCE_FUNCS(DECL)
 DEVICE_FUNCS(DECL)
 
-enum { T_ALU, T_ALU_UNROLLED, T_FILL, T_GEOM, T_FILL_DRAWS, T_GEOM_DRAWS, T_PASSES, T_COMPILE, T_COUNT };
+enum { T_ALU, T_ALU_UNROLLED, T_ALU_BODY, T_FRAG_LOOP, T_TEX, T_FILL, T_GEOM, T_FILL_DRAWS, T_GEOM_DRAWS, T_PASSES, T_COMPILE, T_COUNT };
 static const char *const test_name[T_COUNT] = {
-   "حساب compute", "حساب بلا حلقة", "تعبئة وشفافية", "هندسة وعمق",
+   "حساب compute", "حساب بلا حلقة", "حساب بحلقة جسمها كبير", "حلقة في شيدر رسم", "خامات (texture)", "تعبئة وشفافية", "هندسة وعمق",
    "تعبئة (64 أمر رسم)", "هندسة (64 أمر رسم)", "64 render pass", "ترجمة 48 pipeline"
 };
 #define SAMPLES 30
 #define MAX_ROUNDS 5
+#define TEX_SIZE 2048
+#define FRAMES 3
+#define CHECK_WORDS 65536
+
+/* Result of the correctness checks (checks.h). The text is large enough for
+ * every check to fail without cutting a UTF-8 character in half. */
+typedef struct {
+   char text[3000];
+   int passed, total;
+} checks_report;
 
 typedef struct {
    double median[T_COUNT][MAX_ROUNDS], p95[T_COUNT][MAX_ROUNDS];
+   unsigned low_mhz[T_COUNT]; /* lowest GPU clock read after this test; 0 unknown */
    int runs, failed;
    int subgroup;      /* 1 pass, 0 fail, -1 unsupported */
    double compute_diff; /* largest relative difference of compute output; -1 unknown */
+   checks_report checks;
    double image_diff; /* % of pixels differing from the first driver; -1 unknown */
 } result;
 
 static bench_emit g_emit;
 static void *g_user;
 static void say(const char *fmt, ...) {
-   char line[512];
+   char line[4096];
    va_list ap;
    va_start(ap, fmt);
    vsnprintf(line, sizeof(line), fmt, ap);
@@ -183,7 +210,13 @@ typedef struct {
    VkPipelineLayout layout;
    VkRenderPass clear_pass, load_pass;
    VkFramebuffer fb;
-   VkPipeline alu, unrolled, subgroup, fill, geom;
+   VkPipeline alu, unrolled, body, loop, tex_pipe, subgroup, fill, geom;
+   VkBuffer staging;
+   VkDeviceMemory staging_mem, tex_mem;
+   uint32_t *staging_map;
+   VkImage tex;
+   VkImageView tex_view;
+   VkSampler sampler;
    int has_subgroup, has_exec;
    VkExtensionProperties *ext;
    uint32_t ext_count;
@@ -222,10 +255,10 @@ static int make_buffer(ctx *c, VkDeviceSize size, VkBufferUsageFlags usage, VkBu
    return 0;
 }
 
-static int make_image(ctx *c, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect,
+static int make_image(ctx *c, uint32_t width, uint32_t height, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect,
                       VkImage *img, VkDeviceMemory *mem, VkImageView *view) {
    VkImageCreateInfo ii = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
-      .format = format, .extent = { c->width, c->height, 1 }, .mipLevels = 1, .arrayLayers = 1,
+      .format = format, .extent = { width, height, 1 }, .mipLevels = 1, .arrayLayers = 1,
       .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = usage };
    CHECK(vkCreateImage(c->dev, &ii, NULL, img));
    VkMemoryRequirements req;
@@ -279,9 +312,13 @@ static int graphics_pipeline(ctx *c, VkShaderModule vs, VkShaderModule fs, int b
       .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT };
    VkPipelineDepthStencilStateCreateInfo ds = { .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
       .depthTestEnable = depth, .depthWriteEnable = depth, .depthCompareOp = VK_COMPARE_OP_LESS };
-   VkPipelineColorBlendAttachmentState att = { .blendEnable = blend,
+   VkPipelineColorBlendAttachmentState att = { .blendEnable = blend != 0,
       .srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA, .dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
       .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE, .dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO, .colorWriteMask = 0xf };
+   if (blend == 2) { /* plain addition, for the correctness checks */
+      att.srcColorBlendFactor = att.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+      att.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+   }
    VkPipelineColorBlendStateCreateInfo cb = { .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
       .attachmentCount = 1, .pAttachments = &att };
    VkGraphicsPipelineCreateInfo gi = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
@@ -317,6 +354,31 @@ static int render_pass(ctx *c, int load, VkRenderPass *out) {
       .pAttachments = at, .subpassCount = 1, .pSubpasses = &sub, .dependencyCount = 1, .pDependencies = &dep };
    CHECK(vkCreateRenderPass(c->dev, &ri, NULL, out));
    return 0;
+}
+
+static int begin(ctx *c);
+static int submit(ctx *c, double *ms);
+
+/* Copies the noise into the texture and leaves it ready for sampling. */
+static int upload_texture(ctx *c) {
+   if (begin(c)) return -1;
+   VkImageMemoryBarrier b = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+      .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+      .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+      .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = c->tex,
+      .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } };
+   vkCmdPipelineBarrier(c->cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        0, 0, NULL, 0, NULL, 1, &b);
+   VkBufferImageCopy copy = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+      .imageExtent = { TEX_SIZE, TEX_SIZE, 1 } };
+   vkCmdCopyBufferToImage(c->cmd, c->staging, c->tex, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+   b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+   b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+   b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+   b.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+   vkCmdPipelineBarrier(c->cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                        0, 0, NULL, 0, NULL, 1, &b);
+   return submit(c, NULL);
 }
 
 static int setup(ctx *c, PFN_vkGetInstanceProcAddr gipa, float scale) {
@@ -392,22 +454,42 @@ static int setup(ctx *c, PFN_vkGetInstanceProcAddr gipa, float scale) {
    if (make_buffer(c, 65536 * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &c->ssbo, &c->ssbo_mem, &c->ssbo_map) ||
        make_buffer(c, (VkDeviceSize)c->width * c->height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                    &c->readback, &c->readback_mem, &c->readback_map) ||
-       make_image(c, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+       make_image(c, c->width, c->height, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                   VK_IMAGE_ASPECT_COLOR_BIT, &c->color, &c->color_mem, &c->color_view) ||
-       make_image(c, VK_FORMAT_D32_SFLOAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+       make_image(c, c->width, c->height, VK_FORMAT_D32_SFLOAT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
                   VK_IMAGE_ASPECT_DEPTH_BIT, &c->depth, &c->depth_mem, &c->depth_view))
       return -1;
 
-   VkDescriptorSetLayoutBinding bind = { 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL };
+   /* A noisy texture, so the GPU cannot compress it away. */
+   if (make_buffer(c, TEX_SIZE * TEX_SIZE * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &c->staging, &c->staging_mem,
+                   &c->staging_map) ||
+       make_image(c, TEX_SIZE, TEX_SIZE, VK_FORMAT_R8G8B8A8_UNORM,
+                  VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                  &c->tex, &c->tex_mem, &c->tex_view))
+      return -1;
+   for (uint32_t i = 0, x = 1; i < TEX_SIZE * TEX_SIZE; i++) {
+      x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+      c->staging_map[i] = x;
+   }
+   VkSamplerCreateInfo si = { .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_LINEAR,
+      .minFilter = VK_FILTER_LINEAR, .addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT,
+      .addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT, .addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT };
+   CHECK(vkCreateSampler(c->dev, &si, NULL, &c->sampler));
+
+   VkDescriptorSetLayoutBinding bind[2] = {
+      { 0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+      { 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL },
+   };
    VkDescriptorSetLayoutCreateInfo sl = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-      .bindingCount = 1, .pBindings = &bind };
+      .bindingCount = 2, .pBindings = bind };
    CHECK(vkCreateDescriptorSetLayout(c->dev, &sl, NULL, &c->set_layout));
    VkPipelineLayoutCreateInfo pl = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
       .setLayoutCount = 1, .pSetLayouts = &c->set_layout };
    CHECK(vkCreatePipelineLayout(c->dev, &pl, NULL, &c->layout));
-   VkDescriptorPoolSize ps = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1 };
+   VkDescriptorPoolSize ps[2] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1 },
+                                  { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1 } };
    VkDescriptorPoolCreateInfo dp = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-      .maxSets = 1, .poolSizeCount = 1, .pPoolSizes = &ps };
+      .maxSets = 1, .poolSizeCount = 2, .pPoolSizes = ps };
    CHECK(vkCreateDescriptorPool(c->dev, &dp, NULL, &c->desc_pool));
    VkDescriptorSetAllocateInfo da = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
       .descriptorPool = c->desc_pool, .descriptorSetCount = 1, .pSetLayouts = &c->set_layout };
@@ -416,6 +498,10 @@ static int setup(ctx *c, PFN_vkGetInstanceProcAddr gipa, float scale) {
    VkWriteDescriptorSet w = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = c->set,
       .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bi };
    vkUpdateDescriptorSets(c->dev, 1, &w, 0, NULL);
+   VkDescriptorImageInfo ti = { c->sampler, c->tex_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+   VkWriteDescriptorSet tw = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = c->set, .dstBinding = 1,
+      .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ti };
+   vkUpdateDescriptorSets(c->dev, 1, &tw, 0, NULL);
 
    if (render_pass(c, 0, &c->clear_pass) || render_pass(c, 1, &c->load_pass)) return -1;
    VkImageView views[2] = { c->color_view, c->depth_view };
@@ -433,6 +519,22 @@ static int setup(ctx *c, PFN_vkGetInstanceProcAddr gipa, float scale) {
       err = compute_pipeline(c, um, NULL, &c->unrolled);
       vkDestroyShaderModule(c->dev, um, NULL);
    }
+   if (!err) {
+      VkShaderModule bm = module(c, spv_body_comp, sizeof(spv_body_comp));
+      VkShaderModule lm = module(c, spv_loop_frag, sizeof(spv_loop_frag));
+      VkShaderModule vm = module(c, spv_fill_vert, sizeof(spv_fill_vert));
+      err = compute_pipeline(c, bm, NULL, &c->body) || graphics_pipeline(c, vm, lm, 0, 0, &c->loop);
+      vkDestroyShaderModule(c->dev, bm, NULL);
+      vkDestroyShaderModule(c->dev, lm, NULL);
+      vkDestroyShaderModule(c->dev, vm, NULL);
+   }
+   if (!err) {
+      VkShaderModule vm = module(c, spv_tex_vert, sizeof(spv_tex_vert));
+      VkShaderModule fm = module(c, spv_tex_frag, sizeof(spv_tex_frag));
+      err = graphics_pipeline(c, vm, fm, 0, 0, &c->tex_pipe);
+      vkDestroyShaderModule(c->dev, vm, NULL);
+      vkDestroyShaderModule(c->dev, fm, NULL);
+   }
    if (!err && c->has_subgroup) {
       VkShaderModule sm = module(c, spv_subgroup_comp, sizeof(spv_subgroup_comp));
       err = compute_pipeline(c, sm, NULL, &c->subgroup);
@@ -440,7 +542,7 @@ static int setup(ctx *c, PFN_vkGetInstanceProcAddr gipa, float scale) {
    }
    VkShaderModule used[] = { alu, fv, ff, gv, gf };
    for (int i = 0; i < 5; i++) vkDestroyShaderModule(c->dev, used[i], NULL);
-   return err ? -1 : 0;
+   return err || upload_texture(c) ? -1 : 0;
 }
 
 static int begin(ctx *c) {
@@ -479,8 +581,20 @@ static void record_dispatch(ctx *c, VkPipeline p, uint32_t groups) {
 }
 
 static void record_test(ctx *c, int test) {
-   if (test == T_ALU || test == T_ALU_UNROLLED) {
-      record_dispatch(c, test == T_ALU ? c->alu : c->unrolled, c->groups ? c->groups : 1);
+   if (test == T_ALU || test == T_ALU_UNROLLED || test == T_ALU_BODY) {
+      VkPipeline pipe = test == T_ALU ? c->alu : test == T_ALU_UNROLLED ? c->unrolled : c->body;
+      record_dispatch(c, pipe, c->groups ? c->groups : 1);
+   } else if (test == T_FRAG_LOOP) {
+      start_pass(c, c->clear_pass);
+      vkCmdBindPipeline(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->loop);
+      vkCmdDraw(c->cmd, 3, 1, 0, 0);
+      vkCmdEndRenderPass(c->cmd);
+   } else if (test == T_TEX) {
+      start_pass(c, c->clear_pass);
+      vkCmdBindPipeline(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->tex_pipe);
+      vkCmdBindDescriptorSets(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->layout, 0, 1, &c->set, 0, NULL);
+      vkCmdDraw(c->cmd, 3, 4, 0, 0);
+      vkCmdEndRenderPass(c->cmd);
    } else if (test == T_FILL) {
       start_pass(c, c->clear_pass);
       vkCmdBindPipeline(c->cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, c->fill);
@@ -549,13 +663,14 @@ static double compute_check(ctx *c, float **reference, int is_reference) {
    double worst = 0;
    if (is_reference) {
       free(*reference);
-      *reference = malloc(2 * N * sizeof(float));
+      *reference = malloc(3 * N * sizeof(float));
    }
    if (!*reference) return -1;
-   for (int s = 0; s < 2; s++) {
+   static const int test[3] = { T_ALU, T_ALU_UNROLLED, T_ALU_BODY };
+   for (int s = 0; s < 3; s++) {
       memset(c->ssbo_map, 0, N * sizeof(float));
       if (begin(c)) return -1;
-      record_test(c, s ? T_ALU_UNROLLED : T_ALU);
+      record_test(c, test[s]);
       if (submit(c, NULL)) return -1;
       const float *v = (const float *)c->ssbo_map;
       float *ref = *reference + s * N;
@@ -575,10 +690,12 @@ static double compute_check(ctx *c, float **reference, int is_reference) {
    return worst;
 }
 
+#include "checks.h"
+
 /* Renders one deterministic frame and copies it into *out (malloc'ed). */
-static int capture(ctx *c, uint8_t **out) {
+static int capture(ctx *c, int test, uint8_t **out) {
    if (begin(c)) return -1;
-   record_test(c, T_GEOM);
+   record_test(c, test);
    VkImageMemoryBarrier b = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
       .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
       .oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -600,9 +717,15 @@ static int capture(ctx *c, uint8_t **out) {
 static void teardown(ctx *c) {
    if (c->dev && vkDestroyDevice) {
       vkDeviceWaitIdle(c->dev);
-      VkPipeline pipes[] = { c->alu, c->unrolled, c->subgroup, c->fill, c->geom };
-      for (int i = 0; i < 5; i++) vkDestroyPipeline(c->dev, pipes[i], NULL);
+      VkPipeline pipes[] = { c->alu, c->unrolled, c->body, c->loop, c->tex_pipe, c->subgroup, c->fill, c->geom };
+      for (int i = 0; i < 8; i++) vkDestroyPipeline(c->dev, pipes[i], NULL);
       vkDestroyFramebuffer(c->dev, c->fb, NULL);
+      vkDestroySampler(c->dev, c->sampler, NULL);
+      vkDestroyImageView(c->dev, c->tex_view, NULL);
+      vkDestroyImage(c->dev, c->tex, NULL);
+      vkFreeMemory(c->dev, c->tex_mem, NULL);
+      vkDestroyBuffer(c->dev, c->staging, NULL);
+      vkFreeMemory(c->dev, c->staging_mem, NULL);
       vkDestroyRenderPass(c->dev, c->clear_pass, NULL);
       vkDestroyRenderPass(c->dev, c->load_pass, NULL);
       vkDestroyDescriptorPool(c->dev, c->desc_pool, NULL);
@@ -645,27 +768,35 @@ static int run_once(ctx *c, result *res, int round, uint8_t **reference, int is_
       }
       char clock[48] = "";
       unsigned mhz = gpu_mhz(); /* read right after the last submission */
+      if (mhz && (!res->low_mhz[t] || mhz < res->low_mhz[t])) res->low_mhz[t] = mhz;
       if (mhz) snprintf(clock, sizeof(clock), "  [GPU %u MHz]", mhz);
       say("  %s: %.2f ms (p95 %.2f)%s", test_name[t], res->median[t][round], res->p95[t][round], clock);
    }
    if (round == 0) {
       res->subgroup = c->has_subgroup ? subgroup_check(c) : -1;
+      run_checks(c, &res->checks);
+      say("  فحص الصحة: %d/%d%s", res->checks.passed, res->checks.total, res->checks.text);
       res->compute_diff = compute_check(c, &compute_reference, is_reference);
-      uint8_t *img = NULL;
-      if (capture(c, &img)) return -1;
-      if (is_reference) {
-         *reference = img;
-         res->image_diff = 0;
-         return 0;
+      static const int frame[FRAMES] = { T_GEOM, T_FRAG_LOOP, T_TEX };
+      for (int f = 0; f < FRAMES; f++) {
+         uint8_t *img = NULL;
+         if (capture(c, frame[f], &img)) return -1;
+         if (is_reference) {
+            free(reference[f]);
+            reference[f] = img;
+            res->image_diff = 0;
+            continue;
+         }
+         if (reference[f]) {
+            size_t pixels = (size_t)c->width * c->height, differ = 0;
+            for (size_t i = 0; i < pixels; i++)
+               for (int k = 0; k < 4; k++)
+                  if (abs((int)img[i * 4 + k] - (int)reference[f][i * 4 + k]) > 8) { differ++; break; }
+            double percent = 100.0 * differ / pixels;
+            if (percent > res->image_diff) res->image_diff = percent;
+         }
+         free(img);
       }
-      if (*reference) {
-         size_t pixels = (size_t)c->width * c->height, differ = 0;
-         for (size_t i = 0; i < pixels; i++)
-            for (int k = 0; k < 4; k++)
-               if (abs((int)img[i * 4 + k] - (int)(*reference)[i * 4 + k]) > 8) { differ++; break; }
-         res->image_diff = 100.0 * differ / pixels;
-      }
-      free(img);
    }
    return 0;
 }
@@ -688,7 +819,7 @@ void bench_run(const bench_driver *drivers, int count, int rounds, int pause_s, 
    if (rounds > MAX_ROUNDS) rounds = MAX_ROUNDS;
    static result res[BENCH_MAX_DRIVERS];
    PFN_vkGetInstanceProcAddr gipa[BENCH_MAX_DRIVERS] = { 0 };
-   uint8_t *reference = NULL;
+   uint8_t *reference[FRAMES] = { NULL };
    memset(res, 0, sizeof(res));
    for (int i = 0; i < count; i++) res[i].image_diff = res[i].compute_diff = res[i].subgroup = -1;
    free(compute_reference);
@@ -717,14 +848,14 @@ void bench_run(const bench_driver *drivers, int count, int rounds, int pause_s, 
          ctx c;
          memset(&c, 0, sizeof(c));
          int err = setup(&c, gipa[i], scale);
-         if (!err) err = run_once(&c, &res[i], r, &reference, i == 0);
+         if (!err) err = run_once(&c, &res[i], r, reference, i == 0);
          if (err) res[i].failed = 1;
          else res[i].runs |= 1 << r;
          teardown(&c);
          set_driver_env(drivers[i].env, 0);
       }
    }
-   free(reference);
+   for (int f = 0; f < FRAMES; f++) free(reference[f]);
 
    say("");
    say("===== النتائج (الوسيط بالملّي ثانية، الأقل أسرع) =====");
@@ -744,8 +875,16 @@ void bench_run(const bench_driver *drivers, int count, int rounds, int pause_s, 
             if (d > -3 && d < 3) snprintf(vs, sizeof(vs), "  ≈ نفس الأول");
             else snprintf(vs, sizeof(vs), "  %s %.0f%%", d > 0 ? "أسرع" : "أبطأ", d > 0 ? d : -d);
          }
-         say("  %s: %.2f (p95 %.2f)%s", test_name[t], median_of(m, n), median_of(p, n), vs);
+         unsigned top = 0;
+         for (int j = 0; j < count; j++)
+            if (res[j].low_mhz[t] > top) top = res[j].low_mhz[t];
+         char clock[48] = "";
+         if (res[i].low_mhz[t] && res[i].low_mhz[t] < top)
+            snprintf(clock, sizeof(clock), "  [تردد %u]", res[i].low_mhz[t]);
+         say("  %s: %.2f (p95 %.2f)%s%s", test_name[t], median_of(m, n), median_of(p, n), vs, clock);
       }
+      if (res[i].checks.total)
+         say("  فحص الصحة: %d/%d%s", res[i].checks.passed, res[i].checks.total, res[i].checks.text);
       say("  فحص subgroup: %s", res[i].subgroup == 1 ? "ناجح" : res[i].subgroup == 0 ? "فاشل" : "لم يُجرَ");
       if (i && res[i].compute_diff >= 0)
          say("  أكبر فرق في ناتج compute عن الأول: %.6f%%", res[i].compute_diff * 100);

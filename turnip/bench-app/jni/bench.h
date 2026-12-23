@@ -1,6 +1,6 @@
 #ifndef BENCH_H
 #define BENCH_H
-#define BENCH_MAX_DRIVERS 8
+#define BENCH_MAX_DRIVERS 16
 typedef struct {
    const char *name;
    const char *path; /* NULL = the phone's own Vulkan driver */

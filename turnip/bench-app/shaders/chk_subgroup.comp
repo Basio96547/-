@@ -1,0 +1,19 @@
+#version 450
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0) buffer Out { uint v[]; };
+void main() {
+   uint i = gl_GlobalInvocationID.x, x = (i * 2654435761u) >> 16;
+   uint o = i * 8u;
+   v[o + 0u] = gl_SubgroupID;
+   v[o + 1u] = gl_SubgroupInvocationID;
+   v[o + 2u] = subgroupAdd(x);
+   v[o + 3u] = subgroupExclusiveAdd(x);
+   v[o + 4u] = subgroupMax(x);
+   v[o + 5u] = subgroupMin(x);
+   v[o + 6u] = subgroupOr(1u << (x & 31u));
+   uint odd = 0u;
+   if ((x & 1u) != 0u) odd = subgroupAdd(x); // only the lanes inside the branch
+   v[o + 7u] = odd;
+}
