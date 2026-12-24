@@ -1,0 +1,90 @@
+package com.phonecheck;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+/** What can be learned about a game from outside. No Android classes, so it runs on a desktop too. */
+final class Games {
+    private static final String[][] ENGINES = {
+        {"libunity.so", "Unity"}, {"libUE4.so", "Unreal"}, {"libUnreal.so", "Unreal"},
+        {"libgodot_android.so", "Godot"}, {"libcocos2d", "Cocos"}, {"libcocos.so", "Cocos"},
+    };
+
+    /** Names of the 64-bit libraries packed in the APK files. */
+    static List<String> libraries(List<File> apks) {
+        List<String> found = new ArrayList<>();
+        for (File apk : apks) {
+            try (ZipFile zip = new ZipFile(apk)) {
+                for (ZipEntry e : Collections.list(zip.entries()))
+                    if (e.getName().startsWith("lib/arm64-v8a/"))
+                        found.add(e.getName().substring("lib/arm64-v8a/".length()));
+            } catch (IOException ignored) {
+                // An APK that cannot be read adds nothing.
+            }
+        }
+        return found;
+    }
+
+    static String engine(List<String> libraries) {
+        for (String[] e : ENGINES)
+            for (String lib : libraries)
+                if (lib.startsWith(e[0])) return e[1];
+        return "محرك غير معروف";
+    }
+
+    /** Package name to its block of key/value lines in the output of "dumpsys gpu". */
+    static Map<String, Map<String, String>> gpuStats(String dump) {
+        Map<String, Map<String, String>> apps = new HashMap<>();
+        Map<String, String> now = null;
+        for (String line : dump.split("\n")) {
+            int cut = line.indexOf('=') >= 0 ? line.indexOf('=') : line.indexOf(':');
+            if (cut < 0) continue;
+            String key = line.substring(0, cut).trim(), value = line.substring(cut + 1).trim();
+            if (key.equals("appPackageName")) {
+                now = apps.get(value);
+                if (now == null) apps.put(value, now = new HashMap<>());
+            } else if (now != null && !(now.containsKey(key) && value.equals("0"))) {
+                now.put(key, value);
+            }
+        }
+        return apps;
+    }
+
+    /** One sentence per driver of ours from the benchmark's result table. */
+    static List<String> verdicts(List<String> table) {
+        List<String> all = new ArrayList<>();
+        String name = null, health = "لم تُفحص";
+        int faster = 0, equal = 0, slower = 0;
+        boolean results = false;
+        for (int i = 0; i <= table.size(); i++) {
+            String line = i < table.size() ? table.get(i) : "end";
+            if (line.startsWith("===== ")) { results = true; continue; }
+            if (!results) continue;
+            if (!line.startsWith(" ")) { // the next driver starts here
+                if (name != null) all.add(name + ": الصحة " + health + "، أسرع من تعريف الجوال في " + faster
+                        + "، متعادل في " + equal + "، أبطأ في " + slower);
+                name = line.startsWith("تعريفنا") ? line : null;
+                health = "لم تُفحص";
+                faster = equal = slower = 0;
+            } else if (line.contains("فحص الصحة: ")) health = line.substring(line.indexOf(": ") + 2).split("\\s")[0];
+            else if (line.contains("  أسرع ")) faster++;
+            else if (line.contains("  أبطأ ")) slower++;
+            else if (line.contains("نفس الأول")) equal++;
+        }
+        return all;
+    }
+
+    /** "Vulkan", "OpenGL", "both" or null when the phone did not say. */
+    static String api(Map<String, String> stats) {
+        if (stats == null || !stats.containsKey("createdVulkanSwapchain")) return null; // older Android
+        boolean vk = "1".equals(stats.get("createdVulkanSwapchain")), gl = "1".equals(stats.get("createdGlesContext"));
+        return vk && gl ? "Vulkan وOpenGL" : vk ? "Vulkan" : gl ? "OpenGL" : null;
+    }
+}
