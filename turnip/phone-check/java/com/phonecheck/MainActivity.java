@@ -63,6 +63,9 @@ public class MainActivity extends Activity {
         root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         root.setFitsSystemWindows(true);
         root.setPadding(32, 32, 32, 32);
+        Button games = button(root, "🎮 افتح مشغّل الألعاب", () -> startActivity(new Intent(this, LauncherActivity.class)));
+        games.setTextSize(20);
+        starts.add(games);
         starts.add(button(root, "ابدأ الفحص (نحو 10 دقائق)", () -> work(this::checkAll)));
         starts.add(button(root, "اختبار الدقة والتعريفات الرسمية (Shizuku، نحو 8 دقائق)", this::startModes));
         button(root, "نسخ النتائج", () -> {
@@ -131,7 +134,7 @@ public class MainActivity extends Activity {
     }
 
     private void header() {
-        onLine("فحص الافتراضات 2.0 | " + Build.MODEL + " | " + field(Build.class, null, "SOC_MODEL")
+        onLine("فحص الافتراضات 2.1 | " + Build.MODEL + " | " + field(Build.class, null, "SOC_MODEL")
                 + " | Android " + Build.VERSION.RELEASE + " | " + Build.DISPLAY);
     }
 

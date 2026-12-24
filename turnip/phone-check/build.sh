@@ -42,7 +42,7 @@ javac --release 8 -Xlint:-options -cp "$JAR:$B/jars/*" -d "$B/classes" "$HERE"/j
 java -cp "$L/r8.jar" com.android.tools.r8.D8 --release --min-api 30 --lib "$JAR" --output "$B/apk" \
   "$B"/jars/*.jar $(find "$B/classes" -name '*.class')
 
-aapt package -f -M "$HERE/AndroidManifest.xml" -I "$JAR" -F "$B/unaligned.apk"
+aapt package -f -M "$HERE/AndroidManifest.xml" -S "$HERE/res" -I "$JAR" -F "$B/unaligned.apk"
 (cd "$B/apk" && zip -q -r "$B/unaligned.apk" classes.dex lib assets)
 zipalign -f -p 4 "$B/unaligned.apk" "$B/aligned.apk"
 KEY=$WORK/debug.keystore
