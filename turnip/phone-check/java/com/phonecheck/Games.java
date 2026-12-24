@@ -105,6 +105,47 @@ final class Games {
         for (Map.Entry<String, Double> e : round.entrySet()) best.merge(e.getKey(), e.getValue(), Math::min);
     }
 
+    /** Frames of one game: average rate, median time and the time that the slowest 1% reach, in ms. */
+    static final class Frames {
+        int total, median, slow;
+        double fps;
+    }
+
+    /** The game's busiest surface in "dumpsys SurfaceFlinger --timestats -dump", or null if it drew nothing. */
+    static Frames frames(String dump, String pkg) {
+        Frames best = null, now = null;
+        String[] lines = dump.split("\n");
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i].trim();
+            if (line.startsWith("layerName = ")) now = line.contains(pkg + "/") ? new Frames() : null;
+            if (now == null) continue;
+            if (line.startsWith("totalFrames = ")) now.total = Integer.parseInt(line.substring(14));
+            else if (line.startsWith("averageFPS = ")) now.fps = Double.parseDouble(line.substring(13));
+            else if (line.startsWith("present2present histogram") && i + 1 < lines.length) {
+                String[] buckets = lines[i + 1].trim().split(" "); // "16ms=1200 17ms=30", shortest first
+                long count = 0, seen = 0;
+                for (String b : buckets) count += Long.parseLong(b.substring(b.indexOf('=') + 1));
+                for (String b : buckets) {
+                    long n = Long.parseLong(b.substring(b.indexOf('=') + 1));
+                    if (n == 0) continue;
+                    int ms = Integer.parseInt(b.substring(0, b.indexOf("ms")));
+                    if (seen * 2 < count) now.median = ms;
+                    if (seen * 100 < count * 99) now.slow = ms;
+                    seen += n;
+                }
+                if (count > 0 && (best == null || now.total > best.total)) best = now;
+            }
+        }
+        return best;
+    }
+
+    /** Scale that Android really gave the game's process, from "dumpsys activity processes". */
+    static String realScale(String dump) {
+        int at = dump.indexOf("overrideInvScale=");
+        if (at >= 0) return Math.round(Float.parseFloat(dump.substring(at + 17).split("[ }]")[0]) * 100) + "%";
+        return dump.contains("compat={") ? "100%" : "غير معروفة";
+    }
+
     /** "Vulkan", "OpenGL", "both" or null when the phone did not say. */
     static String api(Map<String, String> stats) {
         if (stats == null || !stats.containsKey("createdVulkanSwapchain")) return null; // older Android

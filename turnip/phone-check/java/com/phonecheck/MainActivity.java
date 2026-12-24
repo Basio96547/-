@@ -47,7 +47,7 @@ public class MainActivity extends Activity {
     private native void scale(float base);
     private native void drivers(String a, String b, float base);
 
-    private interface Work { void run() throws Exception; }
+    interface Work { void run() throws Exception; }
 
     private TextView out;
     private ScrollView scroll;
@@ -86,6 +86,7 @@ public class MainActivity extends Activity {
                 + "النتائج تتضمن أسماء ألعابك المثبتة، ولا يرسلها التطبيق إلى أي مكان."
                 : (old.trim().endsWith("انتهى الفحص") ? "" : "⚠ الفحص السابق توقف قبل نهايته. آخر سطر يبيّن أين.\n\n") + old);
         Shizuku.addRequestPermissionResultListener((code, grant) -> {
+            if (code != 1) return; // LauncherActivity asked
             if (grant == PackageManager.PERMISSION_GRANTED) work(this::checkModes);
             else toast("لم تُمنح الصلاحية");
         });
@@ -130,7 +131,7 @@ public class MainActivity extends Activity {
     }
 
     private void header() {
-        onLine("فحص الافتراضات 1.1 | " + Build.MODEL + " | " + field(Build.class, null, "SOC_MODEL")
+        onLine("فحص الافتراضات 2.0 | " + Build.MODEL + " | " + field(Build.class, null, "SOC_MODEL")
                 + " | Android " + Build.VERSION.RELEASE + " | " + Build.DISPLAY);
     }
 
@@ -300,7 +301,7 @@ public class MainActivity extends Activity {
             String api = Games.api(game);
             if (api == null) { unknown++; continue; }
             if (api.startsWith("Vulkan")) vulkan++; else gl++;
-            onLine("  • " + getPackageManager().getApplicationLabel(a) + ": " + api + "، التعريف: ‏" + game.get("driverPackageName"));
+            onLine("  • " + getPackageManager().getApplicationLabel(a) + ": " + api + "، التعريف: ‏" + ("0".equals(game.get("driverVersionCode")) ? "المدمج" : "إصدار " + game.get("driverVersionCode")));
         }
         onLine("  Vulkan: " + vulkan + "، ‏OpenGL فقط: " + gl + "، بلا سجل: " + unknown + " (افتح اللعبة ثم أعد هذا الاختبار).");
         if (vulkan + gl == 0) onLine(OPEN + "لا سجل لأي لعبة.");
@@ -320,12 +321,24 @@ public class MainActivity extends Activity {
         for (int i = 1; i < 3; i++) {
             String pkg = Shell.asAdb("getprop ro.gfx.driver." + (i - 1));
             try {
-                onLine("  " + names[i] + ": ‏" + pkg + " " + getPackageManager().getPackageInfo(pkg, 0).versionName);
+                PackageInfo p = getPackageManager().getPackageInfo(pkg, PackageManager.GET_META_DATA);
+                List<String> libraries = Games.libraries(Arrays.asList(new File(p.applicationInfo.sourceDir)));
+                String[] unpacked = p.applicationInfo.nativeLibraryDir == null ? null : new File(p.applicationInfo.nativeLibraryDir).list();
+                if (unpacked != null) libraries.addAll(Arrays.asList(unpacked));
+                libraries.remove("");
+                onLine("  " + names[i] + ": ‏" + pkg + " " + p.versionName + "، ‏SDK " + p.applicationInfo.targetSdkVersion + "، بُنيت: "
+                        + (p.applicationInfo.metaData == null ? "؟" : p.applicationInfo.metaData.getString("com.android.graphics.driver.build_time"))
+                        + "، مكتباتها: " + libraries);
+                if (libraries.stream().noneMatch(l -> l.startsWith("vulkan.") || l.startsWith("libGLESv2"))) {
+                    onLine(FALSE + "يمكن التبديل إلى " + names[i] + ": الحزمة بلا مكتبة تعريف.");
+                    names[i] = null;
+                }
             } catch (PackageManager.NameNotFoundException e) {
                 names[i] = null;
                 onLine("  لا توجد حزمة في ro.gfx.driver." + (i - 1));
             }
         }
+        if (names[1] == null && names[2] == null) return;
         for (int round = 0; round < ROUNDS; round++)
             for (int k = 0; k < 3; k++) {
                 int i = round % 2 == 0 ? k : 2 - k; // so that heat does not favour one of them
@@ -336,7 +349,8 @@ public class MainActivity extends Activity {
                     if (round == 0 && (line.startsWith("OpenGL: ") || line.contains(" | Vulkan ") || line.startsWith(ProbeActivity.LIBRARIES)))
                         onLine("  " + line);
                     if (line.startsWith(ProbeActivity.LIBRARIES)) used[i] = line;
-                    if (line.contains("فحص الصحة: ") && !line.contains("10/10")) onLine("⚠" + line);
+                    if (line.contains("فحص الصحة: ") && !line.contains("10/10") || line.contains("خطأ") || line.contains("تعذر"))
+                        onLine("⚠ " + line.trim());
                 }
                 Map<String, Double> times = Games.times(table);
                 if (times.isEmpty()) { onLine("⚠ لم تكتمل الجولة. آخر سطر: " + (table.isEmpty() ? "" : table.get(table.size() - 1))); continue; }
@@ -360,7 +374,6 @@ public class MainActivity extends Activity {
             onLine((faster > slower ? TRUE : FALSE) + names[i] + " أسرع إجمالاً من المدمج: أسرع في " + faster
                     + "، متعادل في " + equal + "، أبطأ في " + slower + ".");
         }
-        onLine("  يمكن إعطاء حزمة الألعاب لأي لعبة. أما الحزمة التجريبية فلا تُعطى إلا للعبة تعلن السماح بها.");
     }
 
     /** Names this app in one driver setting, runs the benchmark in a new process, and restores the setting. */
@@ -401,9 +414,9 @@ public class MainActivity extends Activity {
 
     // ---- helpers ----
 
-    private static boolean isSystem(ApplicationInfo a) { return (a.flags & ApplicationInfo.FLAG_SYSTEM) != 0; }
+    static boolean isSystem(ApplicationInfo a) { return (a.flags & ApplicationInfo.FLAG_SYSTEM) != 0; }
 
-    private static boolean isGame(ApplicationInfo a) {
+    static boolean isGame(ApplicationInfo a) {
         return "0".equals(field(ApplicationInfo.class, a, "category")) || (a.flags & ApplicationInfo.FLAG_IS_GAME) != 0;
     }
 
@@ -471,7 +484,7 @@ public class MainActivity extends Activity {
         return s.toString();
     }
 
-    private static String read(File f) {
+    static String read(File f) {
         try { return new String(Files.readAllBytes(f.toPath()), "UTF-8"); } catch (IOException e) { return ""; }
     }
 
