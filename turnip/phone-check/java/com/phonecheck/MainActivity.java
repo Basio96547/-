@@ -28,6 +28,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.zip.ZipEntry;
@@ -40,6 +41,7 @@ public class MainActivity extends Activity {
     static { System.loadLibrary("check"); }
 
     private static final String TRUE = "✅ صحيح: ", FALSE = "❌ خطأ: ", OPEN = "❔ لم يُحسم: ";
+    private static final int ROUNDS = 3, REST_MS = 5000, SILENT_MS = 40000;
     private static final String LAYERS = "com.android.graphics.injectLayers.enable";
 
     private native void scale(float base);
@@ -62,7 +64,7 @@ public class MainActivity extends Activity {
         root.setFitsSystemWindows(true);
         root.setPadding(32, 32, 32, 32);
         starts.add(button(root, "ابدأ الفحص (نحو 10 دقائق)", () -> work(this::checkAll)));
-        starts.add(button(root, "اختبار وضع الألعاب (يحتاج Shizuku)", this::startModes));
+        starts.add(button(root, "اختبار الدقة والتعريفات الرسمية (Shizuku، نحو 8 دقائق)", this::startModes));
         button(root, "نسخ النتائج", () -> {
             ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
                     .setPrimaryClip(ClipData.newPlainText("results", results()));
@@ -119,13 +121,17 @@ public class MainActivity extends Activity {
     private void checkAll() throws Exception {
         log().delete();
         runOnUiThread(() -> out.setText(""));
-        onLine("فحص الافتراضات 1.0 | " + Build.MODEL + " | " + field(Build.class, null, "SOC_MODEL")
-                + " | Android " + Build.VERSION.RELEASE + " | " + Build.DISPLAY);
+        header();
         step("1. هل يمكن تغيير تعريف لعبة أخرى بلا روت؟", this::checkDriverOverride);
         step("2. الألعاب المثبتة", this::checkGames);
         step("3. هل يكفي تطبيق عادي لتغيير وضع لعبة؟", this::checkModeWithoutAdb);
         step("4. هل يخفف خفض الدقة الحمل؟", this::checkScale);
         step("5. هل يعمل تعريفنا هنا، وهل هو أسرع؟", this::checkOurDriver);
+    }
+
+    private void header() {
+        onLine("فحص الافتراضات 1.1 | " + Build.MODEL + " | " + field(Build.class, null, "SOC_MODEL")
+                + " | Android " + Build.VERSION.RELEASE + " | " + Build.DISPLAY);
     }
 
     /** A check that fails must not stop the ones after it. */
@@ -237,52 +243,148 @@ public class MainActivity extends Activity {
         else Shizuku.requestPermission(1);
     }
 
-    /** Changes this app's own mode only, and puts it back whatever happens. */
+    /** Every setting is put back whatever happens. All but the screen size concern this app alone. */
     private void checkModes() throws Exception {
-        String me = getPackageName();
-        String reset = "cmd game reset " + me + "; cmd game mode standard " + me + "; device_config delete game_overlay " + me;
-        step("6. هل يعمل خفض الدقة وحد الإطارات بصلاحية ADB؟", () -> {
-            onLine("  " + firstLine(Shell.asAdb("id")));
-            Shell.asAdb(reset);
+        String old = read(log());
+        int again = old.indexOf("== 6.");
+        if (again >= 0) { // only the newest run of this part is worth keeping
+            Files.write(log().toPath(), old.substring(0, again).getBytes("UTF-8"));
+            runOnUiThread(() -> out.setText(old.substring(0, again)));
+        }
+        header();
+        step("6. كيف تُخفض دقة لعبة بصلاحية ADB؟", this::checkDownscale);
+        step("7. بماذا ترسم ألعابك فعلاً؟", this::checkApis);
+        step("8. أي تعريف رسمي في الجوال أسرع؟", this::checkOfficialDrivers);
+    }
+
+    private void checkDownscale() throws Exception {
+        String me = getPackageName(), size = Shell.asAdb("wm size");
+        int over = size.indexOf("Override size: ");
+        String sizeOff = "wm size " + (over < 0 ? "reset" : firstLine(size.substring(over + 15)));
+        String modeOff = "cmd game reset " + me + "; cmd game mode standard " + me + "; device_config delete game_overlay " + me;
+        String compatOff = "am compat reset-all --no-kill " + me;
+        DisplayMetrics m = new DisplayMetrics();
+        getWindowManager().getDefaultDisplay().getRealMetrics(m);
+        String[][] ways = {
+            {"وضع الألعاب المخصص", "cmd game set --downscale 0.5 --fps 30 " + me + "; cmd game mode custom " + me, modeOff},
+            {"وضع الأداء", "cmd game set --mode 2 --downscale 0.5 --fps 30 " + me + "; cmd game mode performance " + me, modeOff},
+            {"وضع الأداء من إعدادات النظام", "device_config put game_overlay " + me
+                    + " mode=2,downscaleFactor=0.5,fps=30; sleep 2; cmd game mode performance " + me, modeOff},
+            {"توافق التطبيقات", "am compat enable --no-kill DOWNSCALED " + me + "; am compat enable --no-kill DOWNSCALE_50 " + me, compatOff},
+            // The delayed command puts the screen back even if this app dies here.
+            {"دقة الشاشة كلها", "nohup sh -c \"sleep 30; " + sizeOff + "\" >/dev/null 2>&1 & wm size "
+                    + m.widthPixels / 2 + "x" + m.heightPixels / 2, sizeOff},
+        };
+        Shell.asAdb(modeOff + "; " + compatOff);
+        int[] normal = probe();
+        onLine("  عادي: عرض " + normal[0] + "، ‏" + normal[1] + " إطار/ث");
+        for (String[] way : ways) {
             try {
-                int[] normal = probe();
-                onLine("  عادي: عرض " + normal[0] + "، ‏" + normal[1] + " إطار/ث");
-                int[] now = normal;
-                // The command differs between Android versions; the last form is the documented one.
-                for (String form : new String[] {
-                        "cmd game set --mode performance --downscale 0.5 --fps 30 " + me + "; cmd game mode performance " + me,
-                        "cmd game set --downscale 0.5 --fps 30 " + me + "; cmd game mode custom " + me,
-                        "device_config put game_overlay " + me + " mode=2,downscaleFactor=0.5,fps=30; cmd game mode performance " + me}) {
-                    onLine("  ‎$ " + form);
-                    onLine("  الرد: " + Shell.asAdb(form).replace("\n", " | "));
-                    now = probe();
-                    onLine("  النتيجة: عرض " + now[0] + "، ‏" + now[1] + " إطار/ث");
-                    if (now[0] != normal[0]) break;
-                }
-                onLine(now[0] < normal[0] * 0.75 ? TRUE + "خفض الدقة يعمل بصلاحية ADB، بلا روت."
-                        : FALSE + "خفض الدقة لا يعمل على هذا الجوال.");
-                onLine(now[1] < normal[1] * 0.75 ? TRUE + "حد الإطارات يعمل بصلاحية ADB، بلا روت."
-                        : FALSE + "حد الإطارات لا يعمل على هذا الجوال.");
-                if (now[0] == normal[0]) onLine("  أوامر النظام المتاحة:\n" + Shell.asAdb("cmd game help"));
+                String said = Shell.asAdb(way[1]).replace("\n", " | ");
+                Thread.sleep(1000);
+                int[] now = probe();
+                onLine((now[0] < normal[0] * 0.75 ? "✅ " : "❌ ") + way[0] + ": عرض " + now[0] + "، ‏" + now[1] + " إطار/ث");
+                onLine("    رد النظام: " + (said.isEmpty() ? "(قُبل بلا رسالة)" : said));
             } finally {
-                Shell.asAdb(reset);
+                Shell.asAdb(way[2]);
             }
-        });
-        step("7. بماذا ترسم ألعابك فعلاً؟", () -> {
-            Map<String, Map<String, String>> stats = Games.gpuStats(Shell.asAdb("dumpsys gpu"));
-            int vulkan = 0, gl = 0, unknown = 0;
-            for (ApplicationInfo a : getPackageManager().getInstalledApplications(0)) {
-                if (!isGame(a) || isSystem(a) || a.packageName.equals(me)) continue;
-                String api = Games.api(stats.get(a.packageName));
-                if (api == null) { unknown++; continue; }
-                if (api.startsWith("Vulkan")) vulkan++; else gl++;
-                onLine("  • " + getPackageManager().getApplicationLabel(a) + ": " + api);
+        }
+    }
+
+    private void checkApis() throws Exception {
+        Map<String, Map<String, String>> stats = Games.gpuStats(Shell.asAdb("dumpsys gpu"));
+        int vulkan = 0, gl = 0, unknown = 0;
+        for (ApplicationInfo a : getPackageManager().getInstalledApplications(0)) {
+            if (!isGame(a) || isSystem(a) || a.packageName.equals(getPackageName())) continue;
+            Map<String, String> game = stats.get(a.packageName);
+            String api = Games.api(game);
+            if (api == null) { unknown++; continue; }
+            if (api.startsWith("Vulkan")) vulkan++; else gl++;
+            onLine("  • " + getPackageManager().getApplicationLabel(a) + ": " + api + "، التعريف: ‏" + game.get("driverPackageName"));
+        }
+        onLine("  Vulkan: " + vulkan + "، ‏OpenGL فقط: " + gl + "، بلا سجل: " + unknown + " (افتح اللعبة ثم أعد هذا الاختبار).");
+        if (vulkan + gl == 0) onLine(OPEN + "لا سجل لأي لعبة.");
+        else onLine(gl > 0 ? TRUE + "من ألعابك ما لا يستخدم Vulkan، فلا يفيده تعريفنا أصلاً."
+                : FALSE + "كل ألعابك المسجلة تستخدم Vulkan.");
+    }
+
+    /** Android itself can give an app one of the vendor's own driver packages, if a setting names that app. */
+    private void checkOfficialDrivers() throws Exception {
+        onLine("  إعدادات النظام: " + Shell.asAdb("settings list global | grep updatable_driver").replace("\n", " | "));
+        String[] names = {"المدمج", "حزمة الألعاب", "الحزمة التجريبية"};
+        String[] keys = {"updatable_driver_production_opt_out_apps", "updatable_driver_production_opt_in_apps",
+                "updatable_driver_prerelease_opt_in_apps"};
+        String[] used = new String[3]; // driver files, as loaded
+        List<Map<String, Double>> best = new ArrayList<>();
+        for (int i = 0; i < 3; i++) best.add(new LinkedHashMap<>());
+        for (int i = 1; i < 3; i++) {
+            String pkg = Shell.asAdb("getprop ro.gfx.driver." + (i - 1));
+            try {
+                onLine("  " + names[i] + ": ‏" + pkg + " " + getPackageManager().getPackageInfo(pkg, 0).versionName);
+            } catch (PackageManager.NameNotFoundException e) {
+                names[i] = null;
+                onLine("  لا توجد حزمة في ro.gfx.driver." + (i - 1));
             }
-            onLine("  Vulkan: " + vulkan + "، ‏OpenGL فقط: " + gl + "، بلا سجل: " + unknown + " (افتح اللعبة ثم أعد هذا الاختبار).");
-            if (vulkan + gl == 0) onLine(OPEN + "لا سجل لأي لعبة. حقول النظام: " + stats.values().stream().findFirst().orElse(null));
-            else onLine((gl > 0 ? TRUE + "من ألعابك ما لا يستخدم Vulkan، فلا يفيده تعريفنا أصلاً."
-                    : FALSE + "كل ألعابك المسجلة تستخدم Vulkan."));
-        });
+        }
+        for (int round = 0; round < ROUNDS; round++)
+            for (int k = 0; k < 3; k++) {
+                int i = round % 2 == 0 ? k : 2 - k; // so that heat does not favour one of them
+                if (names[i] == null) continue;
+                onLine("== جولة " + (round + 1) + "/" + ROUNDS + ": " + names[i]);
+                List<String> table = benchWith(keys[i]);
+                for (String line : table) {
+                    if (round == 0 && (line.startsWith("OpenGL: ") || line.contains(" | Vulkan ") || line.startsWith(ProbeActivity.LIBRARIES)))
+                        onLine("  " + line);
+                    if (line.startsWith(ProbeActivity.LIBRARIES)) used[i] = line;
+                    if (line.contains("فحص الصحة: ") && !line.contains("10/10")) onLine("⚠" + line);
+                }
+                Map<String, Double> times = Games.times(table);
+                if (times.isEmpty()) { onLine("⚠ لم تكتمل الجولة. آخر سطر: " + (table.isEmpty() ? "" : table.get(table.size() - 1))); continue; }
+                Games.keepBest(best.get(i), times);
+                Thread.sleep(REST_MS);
+            }
+        onLine("");
+        for (int i = 1; i < 3; i++) {
+            if (names[i] == null || best.get(0).isEmpty() || best.get(i).isEmpty()) continue;
+            if (used[i] == null || used[i].equals(used[0])) { onLine(FALSE + names[i] + ": لم يبدّل النظام التعريف."); continue; }
+            int faster = 0, equal = 0, slower = 0;
+            onLine("  " + names[i] + " مقابل المدمج (أفضل جولة، ms):");
+            for (Map.Entry<String, Double> t : best.get(i).entrySet()) {
+                Double base = best.get(0).get(t.getKey());
+                if (base == null) continue;
+                long gain = Math.round((base / t.getValue() - 1) * 100);
+                if (gain >= 3) faster++; else if (gain <= -3) slower++; else equal++;
+                onLine("    " + t.getKey() + ": " + t.getValue() + " مقابل " + base
+                        + (gain >= 3 ? "، أسرع " + gain + "%" : gain <= -3 ? "، أبطأ " + -gain + "%" : "، متعادل"));
+            }
+            onLine((faster > slower ? TRUE : FALSE) + names[i] + " أسرع إجمالاً من المدمج: أسرع في " + faster
+                    + "، متعادل في " + equal + "، أبطأ في " + slower + ".");
+        }
+        onLine("  يمكن إعطاء حزمة الألعاب لأي لعبة. أما الحزمة التجريبية فلا تُعطى إلا للعبة تعلن السماح بها.");
+    }
+
+    /** Names this app in one driver setting, runs the benchmark in a new process, and restores the setting. */
+    private List<String> benchWith(String key) throws Exception {
+        String me = getPackageName(), old = Shell.asAdb("settings get global " + key);
+        List<String> apps = new ArrayList<>(Arrays.asList(old.equals("null") ? new String[0] : old.split(",")));
+        apps.removeAll(Arrays.asList(me, ""));
+        String restore = apps.isEmpty() && (old.equals("null") || old.equals(me)) ? "settings delete global " + key
+                : "settings put global " + key + " \"" + String.join(",", apps) + "\"";
+        apps.add(me);
+        File result = ProbeActivity.bench(this);
+        result.delete();
+        try {
+            Shell.asAdb("settings put global " + key + " \"" + String.join(",", apps) + "\"");
+            Thread.sleep(1000); // running processes hear of a changed setting a little later
+            startActivity(new Intent(this, ProbeActivity.class).putExtra(ProbeActivity.BASE, screen()));
+            long moved = System.currentTimeMillis();
+            for (long size = 0; !read(result).endsWith(ProbeActivity.END) && System.currentTimeMillis() - moved < SILENT_MS; Thread.sleep(300))
+                if (result.length() != size) { size = result.length(); moved = System.currentTimeMillis(); }
+        } finally {
+            Shell.asAdb(restore);
+        }
+        Thread.sleep(1500); // its process has to be gone before the next start
+        return Arrays.asList(read(result).split("\n"));
     }
 
     /** Width and frame rate that a freshly started process of this app gets. */

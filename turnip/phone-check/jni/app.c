@@ -1,4 +1,4 @@
-/* JNI bridge between MainActivity and the native checks. */
+/* JNI bridge between the activities and the native checks. */
 #include <jni.h>
 #include "check.h"
 
@@ -19,6 +19,13 @@ static sink make_sink(JNIEnv *env, jobject activity) {
 JNIEXPORT void JNICALL Java_com_phonecheck_MainActivity_scale(JNIEnv *env, jobject activity, jfloat base) {
    sink s = make_sink(env, activity);
    check_scale(base, emit, &s);
+}
+
+/* One round on whichever driver Android gave this process. */
+JNIEXPORT void JNICALL Java_com_phonecheck_ProbeActivity_bench(JNIEnv *env, jobject activity, jfloat base) {
+   const bench_driver d = { "الحالي", NULL, NULL };
+   sink s = make_sink(env, activity);
+   bench_run(&d, 1, 1, 0, base, emit, &s);
 }
 
 /* The phone's driver against ours. a and b are two copies of our library, so

@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.zip.ZipEntry;
@@ -79,6 +80,29 @@ final class Games {
             else if (line.contains("نفس الأول")) equal++;
         }
         return all;
+    }
+
+    /** Test name to time in ms, from the result table of a benchmark that ran one driver. */
+    static Map<String, Double> times(List<String> table) {
+        Map<String, Double> times = new LinkedHashMap<>();
+        boolean results = false;
+        for (String line : table) {
+            results |= line.startsWith("===== ");
+            int cut = line.lastIndexOf(": "), end = line.indexOf(" (", cut);
+            // "  name: 12.34 (p95 13.00)"; a name may hold ": " itself, and p95 may have words before its number
+            if (!results || cut < 0 || end < 0 || !line.startsWith("  ")) continue;
+            try {
+                times.put(line.substring(2, cut), Double.valueOf(line.substring(cut + 2, end)));
+            } catch (NumberFormatException ignored) {
+                // Another kind of line.
+            }
+        }
+        return times;
+    }
+
+    /** Keeps the best time of each test: a round slowed by heat does not count against a driver. */
+    static void keepBest(Map<String, Double> best, Map<String, Double> round) {
+        for (Map.Entry<String, Double> e : round.entrySet()) best.merge(e.getKey(), e.getValue(), Math::min);
     }
 
     /** "Vulkan", "OpenGL", "both" or null when the phone did not say. */
