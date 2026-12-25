@@ -153,9 +153,13 @@ final class Games {
     /** One sample each 10 s. The first minute is mostly loading, so it is left out. */
     private static final int LOADING = 6;
 
-    /** Shell command that leaves a sampler running, for an hour at most or until the next one starts. */
+    /**
+     * Shell command that leaves a sampler running, for an hour at most or until the next one starts. The loop is
+     * a program of its own: as "( … ) &" it inherits Android's shell's private copies of the output, which then
+     * never closes, and Shizuku's reader waits for ever.
+     */
     static String watch(String pkg, long run) {
-        return "F=" + LOG + "; rm -f $F.*; echo " + run + " > $F.on; (n=0; while [ $n -lt 360 ] && [ \"$(cat $F.on)\" = " + run + " ]; do"
+        String loop = "n=0; while [ $n -lt 360 ] && [ \"$(cat $F.on)\" = " + run + " ]; do"
                 + " echo busy $(cat " + GPU + "gpu_busy_percentage); echo clk $(cat " + GPU + "gpuclk); echo cap $(cat " + GPU + "max_gpuclk);"
                 + " echo all $(cat " + GPU + "gpu_available_frequencies);"
                 + " echo lim $(cat " + CPU + "scaling_max_freq); echo hw $(cat " + CPU + "cpuinfo_max_freq);"
@@ -163,7 +167,9 @@ final class Games {
                 + " echo scale $(dumpsys activity processes " + pkg + " | grep -m 1 compat=);"
                 + " p=$(pidof " + pkg + "); p=${p%% *}; if [ -n \"$p\" ]; then f=last; [ $n -le " + LOADING + " ] && f=first;"
                 + " cat /proc/uptime /proc/$p/task/*/stat > $F.$f; fi;"
-                + " n=$((n+1)); sleep 10; done) > $F.txt 2>/dev/null < /dev/null &";
+                + " n=$((n+1)); sleep 10; done";
+        return "export F=" + LOG + "; rm -f $F.*; echo " + run + " > $F.on; sh -c \"" + loop.replace("\"", "\\\"").replace("$", "\\$")
+                + "\" > $F.txt 2> /dev/null < /dev/null &";
     }
 
     /** Ends the sampler and prints what it saw. */
