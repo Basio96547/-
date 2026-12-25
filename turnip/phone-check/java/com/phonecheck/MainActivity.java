@@ -134,7 +134,7 @@ public class MainActivity extends Activity {
     }
 
     private void header() {
-        onLine("فحص الافتراضات 2.1 | " + Build.MODEL + " | " + field(Build.class, null, "SOC_MODEL")
+        onLine("فحص الافتراضات 2.2 | " + Build.MODEL + " | " + field(Build.class, null, "SOC_MODEL")
                 + " | Android " + Build.VERSION.RELEASE + " | " + Build.DISPLAY);
     }
 

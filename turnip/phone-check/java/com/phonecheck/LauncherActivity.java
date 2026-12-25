@@ -51,10 +51,8 @@ public class LauncherActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        root.setFitsSystemWindows(true);
         root.setPadding(32, 32, 32, 32);
-        status = new TextView(this);
-        status.setTextSize(15);
+        status = text();
         root.addView(status);
         button(root, "نسخ القياسات", () -> {
             ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("runs",
@@ -67,7 +65,10 @@ public class LauncherActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(list);
         root.addView(scroll);
-        setContentView(root);
+        LinearLayout screen = new LinearLayout(this); // the system bars' insets replace the padding of the view that takes them
+        screen.setFitsSystemWindows(true);
+        screen.addView(root, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT));
+        setContentView(screen);
         Shizuku.addRequestPermissionResultListener(permission);
     }
 
@@ -97,9 +98,8 @@ public class LauncherActivity extends Activity {
             StringBuilder text = new StringBuilder(name + "\nالدقة: " + scale(a.packageName) + "%");
             for (String run : all)
                 if (run.startsWith(a.packageName + " | ")) text.append('\n').append(run.substring(a.packageName.length() + 3));
-            TextView t = new TextView(this);
+            TextView t = text();
             t.setText(text);
-            t.setTextSize(15);
             t.setPadding(24, 0, 24, 0);
             ImageView icon = new ImageView(this);
             icon.setImageDrawable(getPackageManager().getApplicationIcon(a));
@@ -171,9 +171,11 @@ public class LauncherActivity extends Activity {
                 throw new IOException("رفض النظام تغيير الدقة: " + said);
             }
         }
+        long now = System.currentTimeMillis();
         Shell.asAdb("dumpsys SurfaceFlinger --timestats -clear -enable");
+        Shell.asAdb(Games.watch(pkg, now));
         prefs().edit().putString("playing", pkg).putInt("scale", scale)
-                .putLong("start", System.currentTimeMillis()).putFloat("heat", heat()).commit();
+                .putLong("start", now).putFloat("heat", heat()).commit();
         startActivity(game);
     }
 
@@ -184,7 +186,7 @@ public class LauncherActivity extends Activity {
         long played = System.currentTimeMillis() - p.getLong("start", 0);
         String dump = Shell.asAdb("dumpsys SurfaceFlinger --timestats -dump");
         Games.Frames f = Games.frames(dump, pkg);
-        String real = Games.realScale(Shell.asAdb("dumpsys activity processes " + pkg));
+        String seen = Shell.asAdb(Games.WATCHED), real = Games.scaleSeen(seen);
         p.edit().remove("playing").commit();
         if (played < MIN_PLAY_MS) throw new IOException("لعبت أقل من دقيقة، فلم أحسب القياس.");
         if (f == null) { // keep what was there instead, for a report
@@ -195,8 +197,12 @@ public class LauncherActivity extends Activity {
                     + (names.length() > 0 ? names : dump.substring(0, Math.min(200, dump.length())).replace("\n", " ")) + "\n");
             return;
         }
-        save(String.format(Locale.ROOT, "%s | دقة %d%% (المطبّقة: %s) | %.1f إطار/ث | الوسيط %d ms | أبطأ 1%%: %d ms فأكثر | %d إطار في %.1f دقيقة | الحرارة %.1f ← %.1f\n",
-                pkg, p.getInt("scale", 100), real, f.fps, f.median, f.slow, f.total, played / 60000f, p.getFloat("heat", 0), heat()));
+        String[] load = Games.load(seen);
+        long seconds = f.fps > 0 ? Math.round(f.total / f.fps) : 0;
+        save(String.format(Locale.ROOT, "%s | دقة %d%% (المطبّقة: %s) | %.1f إطار/ث | الوسيط %d ms | أبطأ 1%%: %d ms فأكثر | %d إطار (%d ثانية) في %.1f دقيقة | البطارية %.1f° ← %.1f°\n",
+                pkg, p.getInt("scale", 100), real, f.fps, f.median, f.slow, f.total, seconds, played / 60000f, p.getFloat("heat", 0), heat())
+                + (seconds < 60 ? pkg + " | ⚠ سُجّلت إطارات " + seconds + " ثانية فقط، فلا تصلح للمقارنة.\n" : "")
+                + pkg + " | " + load[0] + "\n" + (load[1] == null ? "" : pkg + " | ← " + load[1] + ".\n"));
     }
 
     private void save(String run) throws IOException {
@@ -230,6 +236,14 @@ public class LauncherActivity extends Activity {
     private float heat() {
         Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
         return b == null ? 0 : b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f;
+    }
+
+    private TextView text() {
+        TextView t = new TextView(this);
+        t.setTextAppearance(android.R.style.TextAppearance_DeviceDefault_Medium);
+        t.setTextSize(15);
+        t.setTextDirection(View.TEXT_DIRECTION_RTL); // also for lines that start with an English name
+        return t;
     }
 
     private void button(LinearLayout root, String text, Runnable click) {

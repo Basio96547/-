@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -144,6 +145,115 @@ final class Games {
         int at = dump.indexOf("overrideInvScale=");
         if (at >= 0) return Math.round(Float.parseFloat(dump.substring(at + 17).split("[ }]")[0]) * 100) + "%";
         return dump.contains("compat={") ? "100%" : "غير معروفة";
+    }
+
+    // ---- what held the game back ----
+
+    private static final String LOG = "/data/local/tmp/phonecheck", GPU = "/sys/class/kgsl/kgsl-3d0/", CPU = "/sys/devices/system/cpu/cpufreq/policy*/";
+    /** One sample each 10 s. The first minute is mostly loading, so it is left out. */
+    private static final int LOADING = 6;
+
+    /** Shell command that leaves a sampler running, for an hour at most or until the next one starts. */
+    static String watch(String pkg, long run) {
+        return "F=" + LOG + "; rm -f $F.*; echo " + run + " > $F.on; (n=0; while [ $n -lt 360 ] && [ \"$(cat $F.on)\" = " + run + " ]; do"
+                + " echo busy $(cat " + GPU + "gpu_busy_percentage); echo clk $(cat " + GPU + "gpuclk); echo cap $(cat " + GPU + "max_gpuclk);"
+                + " echo all $(cat " + GPU + "gpu_available_frequencies);"
+                + " echo lim $(cat " + CPU + "scaling_max_freq); echo hw $(cat " + CPU + "cpuinfo_max_freq);"
+                + " echo hot $(dumpsys thermalservice | grep -m 1 \"Thermal Status\");"
+                + " echo scale $(dumpsys activity processes " + pkg + " | grep -m 1 compat=);"
+                + " p=$(pidof " + pkg + "); p=${p%% *}; if [ -n \"$p\" ]; then f=last; [ $n -le " + LOADING + " ] && f=first;"
+                + " cat /proc/uptime /proc/$p/task/*/stat > $F.$f; fi;"
+                + " n=$((n+1)); sleep 10; done) > $F.txt 2>/dev/null < /dev/null &";
+    }
+
+    /** Ends the sampler and prints what it saw. */
+    static final String WATCHED = "F=" + LOG + "; rm -f $F.on; cat $F.txt; echo ==first; cat $F.first; echo ==last; cat $F.last; echo ==now;"
+            + " dumpsys thermalservice; echo ==power; settings get global low_power; rm -f $F.*";
+
+    /** The samples in words, then the likeliest reason for the frame rate. */
+    static String[] load(String seen) {
+        String[] part = seen.split("==(first|last|now|power)\n?", -1);
+        if (part.length != 5) return new String[] {"لم يعمل الرصد أثناء اللعب.", null};
+        long busy = median(part[0], "busy"), clock = median(part[0], "clk") / 1000000, cap = median(part[0], "cap") / 1000000;
+        long top = largest(part[0], "all") / 1000000, limit = median(part[0], "lim") / 1000, core = median(part[0], "hw") / 1000;
+        long hot = median(part[0], "hot");
+        StringBuilder s = new StringBuilder("المعالج الرسومي: ").append(busy < 0 ? "غير معروف" : "مشغول " + busy + "%");
+        if (clock > 0) s.append(" بتردد ").append(clock).append(top > 0 ? " من " + top : "").append(" MHz");
+        if (cap > 0 && cap < top) s.append(" (سقفه الآن ").append(cap).append(")");
+        Map<String, long[]> before = threads(part[1]), after = threads(part[2]);
+        long span = uptime(part[2]) - uptime(part[1]), most = -1;
+        String name = "";
+        if (span > 1000 && !before.isEmpty())
+            for (Map.Entry<String, long[]> t : after.entrySet()) {
+                long[] old = before.get(t.getKey());
+                long share = (t.getValue()[0] - (old == null ? 0 : old[0])) * 100 / span;
+                if (share > most) { most = share; name = t.getKey().substring(t.getKey().indexOf(' ') + 1); }
+            }
+        s.append(" | أكثر خيط شغلاً: ").append(most < 0 ? "غير معروف" : name + " " + most + "%");
+        if (limit > 0) s.append(" | سقف أسرع نواة: ").append(limit).append(" من ").append(core).append(" MHz");
+        s.append(" | درجة الخنق الحراري: ").append(hot < 0 ? "غير معروفة" : String.valueOf(hot));
+        Map<String, String> heat = new TreeMap<>();
+        for (String t : part[3].split("Temperature\\{mValue="))
+            if (t.contains(", mName=") && !t.startsWith("-")) heat.put(t.substring(t.indexOf(", mName=") + 8).split("[,}]")[0], t.split("[,.]")[0]);
+        if (!heat.isEmpty()) s.append(" | الحساسات: ").append(heat);
+        boolean saving = part[4].trim().equals("1");
+        if (saving) s.append(" | توفير الطاقة مفعّل");
+
+        String why = busy >= 90 ? "المعالج الرسومي ممتلئ، فخفض الدقة يفيد"
+                : most >= 85 ? "خيط واحد يملأ نواته في المعالج المركزي، فخفض الدقة لا يكفي"
+                : busy < 0 || most < 0 ? "غير محسوم، لم أستطع قراءة كل الأرقام"
+                : "لا المعالج الرسومي ممتلئ ولا المركزي. قد يكون في اللعبة أو النظام حد للإطارات";
+        if (hot >= 2) why += "، والنظام يخنق السرعة بسبب الحرارة";
+        if (saving) why += "، وتوفير الطاقة مفعّل";
+        else if (limit > 0 && limit * 10 < core * 9 || cap > 0 && cap * 10 < top * 9) why += "، والنظام يخفض سقف التردد";
+        return new String[] {s.toString(), why};
+    }
+
+    /** Scale seen while the game ran; asking after it has closed gives nothing. */
+    static String scaleSeen(String seen) {
+        String last = "";
+        for (String line : seen.split("\n")) if (line.startsWith("scale ") && line.contains("compat={")) last = line;
+        return realScale(last);
+    }
+
+    /** Median over the samples of the last number on their "key" lines (the fastest core is listed last), or -1. */
+    private static long median(String log, String key) {
+        List<Long> all = new ArrayList<>();
+        for (String line : log.split("\n"))
+            if (line.startsWith(key + " ")) {
+                String[] n = line.replaceAll("[^0-9]+", " ").trim().split(" ");
+                if (!n[n.length - 1].isEmpty()) all.add(Long.parseLong(n[n.length - 1]));
+            }
+        if (all.size() > 2 * LOADING) all = all.subList(LOADING, all.size());
+        all = new ArrayList<>(all);
+        Collections.sort(all);
+        return all.isEmpty() ? -1 : all.get(all.size() / 2);
+    }
+
+    private static long largest(String log, String key) {
+        long most = -1;
+        for (String line : log.split("\n"))
+            if (line.startsWith(key + " "))
+                for (String n : line.split("[^0-9]+")) if (!n.isEmpty()) most = Math.max(most, Long.parseLong(n));
+        return most;
+    }
+
+    /** "/proc/uptime" in hundredths of a second, the unit that thread times are in. */
+    private static long uptime(String snapshot) {
+        String first = snapshot.trim().split("[ \n]")[0];
+        return first.matches("[0-9]+\\.[0-9]+") ? Math.round(Double.parseDouble(first) * 100) : 0;
+    }
+
+    /** "id name" of each thread to the CPU time it has used, from /proc/PID/task/ID/stat lines. */
+    private static Map<String, long[]> threads(String snapshot) {
+        Map<String, long[]> all = new TreeMap<>();
+        for (String line : snapshot.split("\n")) {
+            int open = line.indexOf('('), close = line.lastIndexOf(')');
+            if (open < 1 || close < open) continue;
+            String[] f = line.substring(close + 1).trim().split(" "); // f[0] is field 3, utime and stime are 14 and 15
+            if (f.length > 12) all.put(line.substring(0, open).trim() + " " + line.substring(open + 1, close), new long[] {Long.parseLong(f[11]) + Long.parseLong(f[12])});
+        }
+        return all;
     }
 
     /** "Vulkan", "OpenGL", "both" or null when the phone did not say. */
