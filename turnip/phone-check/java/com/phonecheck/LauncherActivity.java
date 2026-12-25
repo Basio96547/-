@@ -41,7 +41,10 @@ public class LauncherActivity extends Activity {
     private final Shizuku.OnRequestPermissionResultListener permission = (code, grant) -> {
         if (code == REQUEST) refresh();
     };
+    private static final String PHONE = "الجوال | ";
+
     private LinearLayout list;
+    private TextView phone;
     private TextView status;
     private boolean busy;
 
@@ -59,7 +62,10 @@ public class LauncherActivity extends Activity {
                     "مشغّل الألعاب | " + Build.MODEL + " | Android " + Build.VERSION.RELEASE + "\n" + MainActivity.read(runs())));
             toast("نُسخت");
         });
+        button(root, "اقرأ حالة الجوال الآن (بلا لعبة)", this::phoneState);
         button(root, "إرجاع كل الألعاب إلى دقتها الأصلية", this::restoreAll);
+        phone = text();
+        root.addView(phone);
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         ScrollView scroll = new ScrollView(this);
@@ -93,6 +99,9 @@ public class LauncherActivity extends Activity {
                 : "اضغط أي لعبة لمنح صلاحية Shizuku.");
         list.removeAllViews();
         String[] all = MainActivity.read(runs()).split("\n");
+        String now = "";
+        for (String run : all) if (run.startsWith(PHONE)) now = run;
+        phone.setText(now);
         for (ApplicationInfo a : games()) {
             String name = getPackageManager().getApplicationLabel(a).toString();
             StringBuilder text = new StringBuilder(name + "\nالدقة: " + scale(a.packageName) + "%");
@@ -207,6 +216,16 @@ public class LauncherActivity extends Activity {
 
     private void save(String run) throws IOException {
         Files.write(runs().toPath(), run.getBytes("UTF-8"), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+    }
+
+    private void phoneState() {
+        if (!ready()) { toast("شغّل Shizuku وامنح الصلاحية أولاً"); return; }
+        work("أقرأ حالة الجوال…", () -> {
+            String[] s = Games.state(Shell.asAdb(Games.STATE));
+            Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            save("إعدادات | " + s[1] + "\n" + PHONE + new java.text.SimpleDateFormat("MM-dd HH:mm", Locale.ROOT).format(new java.util.Date())
+                    + " | البطارية " + heat() + "° " + (b != null && b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0 ? "على الشاحن" : "بلا شاحن") + " | " + s[0] + "\n");
+        });
     }
 
     private void restoreAll() {

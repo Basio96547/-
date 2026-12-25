@@ -150,6 +150,13 @@ final class Games {
     // ---- what held the game back ----
 
     private static final String LOG = "/data/local/tmp/phonecheck", GPU = "/sys/class/kgsl/kgsl-3d0/", CPU = "/sys/devices/system/cpu/cpufreq/policy*/";
+    private static final String SAMPLE = " echo busy $(cat " + GPU + "gpu_busy_percentage); echo clk $(cat " + GPU + "gpuclk || cat " + GPU + "devfreq/cur_freq);"
+            + " echo cap $(cat " + GPU + "max_gpuclk); echo all $(cat " + GPU + "gpu_available_frequencies);"
+            + " echo lim $(cat " + CPU + "scaling_max_freq); echo hw $(cat " + CPU + "cpuinfo_max_freq);"
+            + " echo hot $(dumpsys thermalservice | grep -m 1 \"Thermal Status\");";
+    /** The phone as it is now, with no game; the settings say what Samsung's own game and power modes are set to. */
+    static final String STATE = SAMPLE + " echo ==now; dumpsys thermalservice; echo ==settings;"
+            + " for t in global secure system; do settings list $t; done | grep -iE \"game|low_power|performance|thermal\" | head -n 30";
     /** One sample each 10 s. The first minute is mostly loading, so it is left out. */
     private static final int LOADING = 6;
 
@@ -160,11 +167,7 @@ final class Games {
      */
     static String watch(String pkg, long run) {
         String loop = "n=0; while [ $n -lt 360 ] && [ \"$(cat $F.on)\" = " + run + " ]; do"
-                + " echo busy $(cat " + GPU + "gpu_busy_percentage); echo clk $(cat " + GPU + "gpuclk); echo cap $(cat " + GPU + "max_gpuclk);"
-                + " echo all $(cat " + GPU + "gpu_available_frequencies);"
-                + " echo lim $(cat " + CPU + "scaling_max_freq); echo hw $(cat " + CPU + "cpuinfo_max_freq);"
-                + " echo hot $(dumpsys thermalservice | grep -m 1 \"Thermal Status\");"
-                + " echo scale $(dumpsys activity processes " + pkg + " | grep -m 1 compat=);"
+                + SAMPLE + " echo scale $(dumpsys activity processes " + pkg + " | grep -m 1 compat=);"
                 + " p=$(pidof " + pkg + "); p=${p%% *}; if [ -n \"$p\" ]; then f=last; [ $n -le " + LOADING + " ] && f=first;"
                 + " cat /proc/uptime /proc/$p/task/*/stat > $F.$f; fi;"
                 + " n=$((n+1)); sleep 10; done";
@@ -185,7 +188,8 @@ final class Games {
         long hot = median(part[0], "hot");
         StringBuilder s = new StringBuilder("المعالج الرسومي: ").append(busy < 0 ? "غير معروف" : "مشغول " + busy + "%");
         if (clock > 0) s.append(" بتردد ").append(clock).append(top > 0 ? " من " + top : "").append(" MHz");
-        if (cap > 0 && cap < top) s.append(" (سقفه الآن ").append(cap).append(")");
+        String caps = course(part[0], "cap", 1000000);
+        if (!caps.isEmpty()) s.append(" | سقفه مع الوقت: ").append(caps);
         Map<String, long[]> before = threads(part[1]), after = threads(part[2]);
         long span = uptime(part[2]) - uptime(part[1]), most = -1;
         String name = "";
@@ -197,22 +201,59 @@ final class Games {
             }
         s.append(" | أكثر خيط شغلاً: ").append(most < 0 ? "غير معروف" : name + " " + most + "%");
         if (limit > 0) s.append(" | سقف أسرع نواة: ").append(limit).append(" من ").append(core).append(" MHz");
-        s.append(" | درجة الخنق الحراري: ").append(hot < 0 ? "غير معروفة" : String.valueOf(hot));
-        Map<String, String> heat = new TreeMap<>();
-        for (String t : part[3].split("Temperature\\{mValue="))
-            if (t.contains(", mName=") && !t.startsWith("-")) heat.put(t.substring(t.indexOf(", mName=") + 8).split("[,}]")[0], t.split("[,.]")[0]);
-        if (!heat.isEmpty()) s.append(" | الحساسات: ").append(heat);
+        s.append(" | درجة الخنق الحراري مع الوقت: ").append(hot < 0 ? "غير معروفة" : course(part[0], "hot", 1));
+        s.append(" | الحساسات: ").append(sensors(part[3]));
         boolean saving = part[4].trim().equals("1");
         if (saving) s.append(" | توفير الطاقة مفعّل");
 
-        String why = busy >= 90 ? "المعالج الرسومي ممتلئ، فخفض الدقة يفيد"
+        boolean held = cap > 0 && cap * 10 < top * 9;
+        String why = busy >= 90 && held ? "المعالج الرسومي ممتلئ لأن النظام حبسه على " + cap + " من " + top + " MHz"
+                : busy >= 90 ? "المعالج الرسومي ممتلئ، فخفض الدقة يفيد"
                 : most >= 85 ? "خيط واحد يملأ نواته في المعالج المركزي، فخفض الدقة لا يكفي"
                 : busy < 0 || most < 0 ? "غير محسوم، لم أستطع قراءة كل الأرقام"
                 : "لا المعالج الرسومي ممتلئ ولا المركزي. قد يكون في اللعبة أو النظام حد للإطارات";
-        if (hot >= 2) why += "، والنظام يخنق السرعة بسبب الحرارة";
+        if (hot >= 2) why += "، والنظام يعلن خنقاً حرارياً";
         if (saving) why += "، وتوفير الطاقة مفعّل";
-        else if (limit > 0 && limit * 10 < core * 9 || cap > 0 && cap * 10 < top * 9) why += "، والنظام يخفض سقف التردد";
+        else if (busy < 90 && held) why += "، والنظام يخفض سقف المعالج الرسومي";
+        if (limit > 0 && limit * 10 < core * 9) why += "، وسقف المعالج المركزي مخفوض";
         return new String[] {s.toString(), why};
+    }
+
+    /** What STATE printed, in words: the phone, then its settings. */
+    static String[] state(String seen) {
+        String[] part = seen.split("==(now|settings)\n?", -1);
+        if (part.length != 3) return new String[] {"لم يسمح النظام بقراءة الحالة.", ""};
+        long cap = median(part[0], "cap") / 1000000, top = largest(part[0], "all") / 1000000, limit = median(part[0], "lim") / 1000;
+        return new String[] {"سقف الرسومي " + (cap > 0 ? cap + " من " + top : "غير معروف") + " | سقف أسرع نواة "
+                + (limit > 0 ? limit + " من " + median(part[0], "hw") / 1000 : "غير معروف") + " | درجة الخنق " + median(part[0], "hot")
+                + " | الحساسات: " + sensors(part[1]), part[2].trim().replace("\n", "؛ ")};
+    }
+
+    /** Current sensors in degrees; the ones reading zero or less are not fitted. */
+    private static Map<String, String> sensors(String thermal) {
+        Map<String, String> heat = new TreeMap<>();
+        for (String t : thermal.split("Temperature\\{mValue=")) {
+            String value = t.split(",")[0];
+            if (t.contains(", mName=") && value.matches("[0-9.]+") && Float.parseFloat(value) > 0)
+                heat.put(t.substring(t.indexOf(", mName=") + 8).split("[,}]")[0], String.format(java.util.Locale.ROOT, "%.1f", Float.parseFloat(value)));
+        }
+        return heat;
+    }
+
+    /** The "key" values in the order they were seen, with how long each lasted at one sample each 10 s. */
+    private static String course(String log, String key, long unit) {
+        StringBuilder s = new StringBuilder();
+        String last = null;
+        int times = 0;
+        for (String line : (log + "\n" + key + " -").split("\n")) {
+            if (!line.startsWith(key + " ")) continue;
+            String n = line.replaceAll("[^0-9]+", " ").trim();
+            n = n.isEmpty() ? null : String.valueOf(Long.parseLong(n.substring(n.lastIndexOf(' ') + 1)) / unit);
+            if (last != null && !last.equals(n)) s.append(s.length() > 0 ? " ← " : "").append(last).append(" لمدة ").append(times * 10).append(" ث");
+            times = n != null && n.equals(last) ? times + 1 : 1;
+            last = n;
+        }
+        return s.toString();
     }
 
     /** Scale seen while the game ran; asking after it has closed gives nothing. */
