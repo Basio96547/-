@@ -1,4 +1,5 @@
 import { RefreshCw } from 'lucide-react';
+import { nativeBridge } from '../utils/native';
 import type { FieldsResponse, PlanResponse, TunableConfig } from '../types/api';
 
 interface DeviceViewProps {
@@ -20,6 +21,7 @@ export function DeviceView({
   onRefreshProbe,
   nativeSpecs,
 }: DeviceViewProps) {
+  const onDevice = !!nativeBridge();
   const deviceRows = plan
     ? Object.entries(plan.deviceFields)
     : [];
@@ -32,10 +34,10 @@ export function DeviceView({
             SM8750 · ARMv8.7-A (no SVE) · Adreno (TM) 830 V@0800.64.8
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold text-[#F1F5F9] tracking-tight" style={{ textWrap: 'balance' }}>
-            تحكم مباشر في نواة التعريف وتوزيع الأنوية الثمانية
+            خطة ضبط التعريف وتوزيع الأنوية الثمانية
           </h1>
           <p className="text-sm text-[#94A3B8] leading-relaxed">
-            كل قيمة هنا تُرسَل مباشرة إلى أداة <span className="font-mono text-[#CBD5E1]" dir="ltr">adrenoforge_cli</span> المبنية بلغة C11 للتحقق من التعارضات وتوليد خطة الأنوية ومتغيرات Turnip الفعلية.
+            كل قيمة هنا تُرسَل مباشرة إلى أداة <span className="font-mono text-[#CBD5E1]" dir="ltr">adrenoforge_cli</span> المبنية بلغة C11 للتحقق من التعارضات وتوليد خطة الأنوية ومتغيرات Turnip. التطبيق لا يغيّر تعريف كرت الشاشة بنفسه، بل يولّد ملفات الإعداد.
           </p>
         </div>
 
@@ -83,7 +85,7 @@ export function DeviceView({
           <p className="text-[11px] sm:text-xs text-[#64748B] truncate" dir="ltr">LTPO · HDR10+</p>
         </div>
         <div className="rounded-xl border border-white/10 bg-[#111722] p-3.5 sm:p-4 space-y-1 min-w-0">
-          <p className="text-xs text-[#94A3B8]">توزيع الموارد</p>
+          <p className="text-xs text-[#94A3B8]">توزيع مقترح (تقدير)</p>
           <p className="text-sm sm:text-lg font-bold font-mono tabular-nums text-[#F1F5F9] whitespace-nowrap" dir="ltr">
             {plan ? `${plan.cpuSharePct}% · ${plan.gpuSharePct}% · ${plan.npuSharePct}%` : '—'}
           </p>
@@ -252,11 +254,13 @@ export function DeviceView({
         <div className="lg:col-span-7 rounded-xl border border-white/10 bg-[#111722] p-6 space-y-6 flex flex-col justify-between">
           <div className="space-y-4">
             <div className="flex items-center justify-between gap-4">
-              <h2 className="text-base font-semibold text-[#F1F5F9]">تخطيط الأنوية الثمانية (مخرج C11 الحقيقي)</h2>
+              <h2 className="text-base font-semibold text-[#F1F5F9]">خطة الأنوية الثمانية</h2>
               <span className="font-mono text-xs text-[#94A3B8] shrink-0" dir="ltr">
                 mask={config.physics_mask} · {config.physics_threads}T
               </span>
             </div>
+
+            <p className="text-[11px] text-[#64748B]">النِّسب تقديرية من معادلات ثابتة، وليست قياساً لحمل جهازك.</p>
 
             <div className="divide-y divide-white/5">
               {(plan?.cores ?? []).map((core) => (
@@ -335,7 +339,7 @@ export function DeviceView({
         </div>
 
         <div className="lg:col-span-4 rounded-xl border border-white/10 bg-[#111722] p-6 space-y-4">
-          <h2 className="text-base font-semibold text-[#F1F5F9]">فحص الخادم الحي (--probe)</h2>
+          <h2 className="text-base font-semibold text-[#F1F5F9]">{onDevice ? 'فحص الجهاز (--probe)' : 'فحص الخادم الحي (--probe)'}</h2>
           <div className="divide-y divide-white/5 text-xs">
             {probe
               ? Object.entries(probe.fields).map(([k, v]) => (
@@ -349,11 +353,13 @@ export function DeviceView({
                   </div>
                 ))
               : (
-                <p className="text-[#64748B] py-4">جارٍ قراءة البيانات الحية…</p>
+                <p className="text-[#64748B] py-4">{loading ? 'جارٍ قراءة البيانات الحية…' : 'لا توجد قراءة بعد.'}</p>
               )}
           </div>
           <p className="text-[11px] text-[#64748B] leading-relaxed">
-            يعرض هذا الفحص حالة بيئة Linux المستضيفة حالياً؛ وعند تشغيل ملف <span dir="ltr">.so</span> على هاتفك سيقرأ قيم SM8750 الفعلية مباشرة من <span dir="ltr">/proc</span> و<span dir="ltr">/sys</span>.
+            {onDevice
+              ? 'قراءة من هاتفك. قد يمنع Android بعض القيم (مثل الحرارة) عن التطبيقات العادية.'
+              : 'يعرض هذا الفحص حالة بيئة Linux المستضيفة، وليس هاتفك.'}
           </p>
         </div>
       </section>

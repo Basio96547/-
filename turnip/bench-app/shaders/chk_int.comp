@@ -1,0 +1,9 @@
+#version 450
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0) buffer Out { uint v[]; };
+void main() {
+   uint i = gl_GlobalInvocationID.x;
+   uint a = i * 2654435761u;
+   v[i] = (a ^ (a >> 15)) + uint(bitCount(a)) + uint(findMSB(a | 1u)) + bitfieldReverse(i)
+          + a / (i | 1u) + a % (i + 7u);
+}

@@ -18,6 +18,7 @@
 2. اضغط Build -> Build Bundle(s) / APK(s) -> Build APK(s).
 
 الطريقة 3 (سطر الأوامر على Linux / WSL / macOS):
+  export ANDROID_NDK_HOME=/path/to/android-ndk-r27c   (مطلوب لبناء المكتبات الأصلية)
   chmod +x build-apk.sh && ./build-apk.sh
 
 ملفات التعريف المرفقة داخل app/src/main/assets/driver/:

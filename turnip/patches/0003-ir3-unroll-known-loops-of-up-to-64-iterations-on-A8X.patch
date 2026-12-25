@@ -1,0 +1,73 @@
+From fcd3332fbce2bdbd58ca71b4b15a7c99da212b55 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 05:48:48 +0000
+Subject: [PATCH] ir3: unroll known loops of up to 64 iterations on A8XX
+
+The command stream captured from Qualcomm's driver on a830 has a 64
+iteration fragment shader loop fully unrolled; Turnip kept the loop. Only the
+iteration limit is raised, for loops with an exact trip count: the code size
+limit stays. Raising both made pipeline compiles 20 times slower on the phone
+(48 ms to 1005 ms). IR3_UNROLL=0 turns it off.
+---
+ src/compiler/nir/nir_opt_loop_unroll.c         | 4 ++++
+ src/compiler/nir/nir_shader_compiler_options.h | 4 ++++
+ src/freedreno/ir3/ir3_compiler.c               | 6 ++++++
+ 3 files changed, 14 insertions(+)
+
+diff --git a/src/compiler/nir/nir_opt_loop_unroll.c b/src/compiler/nir/nir_opt_loop_unroll.c
+index 9b259b5..5d2561c 100644
+--- a/src/compiler/nir/nir_opt_loop_unroll.c
++++ b/src/compiler/nir/nir_opt_loop_unroll.c
+@@ -924,6 +924,10 @@ check_unrolling_restrictions(nir_shader *shader, nir_loop *loop)
+    unsigned cost_limit = max_iter * LOOP_UNROLL_LIMIT;
+    unsigned cost = li->instr_cost * trip_count;
+ 
++   /* More iterations, but never more code than the limit above allows. */
++   if (li->exact_trip_count_known)
++      max_iter = MAX2(max_iter, shader->options->max_unroll_iterations_exact);
++
+    if (cost <= cost_limit && trip_count <= max_iter)
+       return true;
+ 
+diff --git a/src/compiler/nir/nir_shader_compiler_options.h b/src/compiler/nir/nir_shader_compiler_options.h
+index 99ef0d5..52c83fd 100644
+--- a/src/compiler/nir/nir_shader_compiler_options.h
++++ b/src/compiler/nir/nir_shader_compiler_options.h
+@@ -796,6 +796,10 @@ typedef struct nir_shader_compiler_options {
+    unsigned max_unroll_iterations;
+    unsigned max_unroll_iterations_aggressive;
+    unsigned max_unroll_iterations_fp64;
++   /* Iteration limit for loops with a known trip count; the size limit that
++    * follows from max_unroll_iterations still applies. 0 to add nothing.
++    */
++   unsigned max_unroll_iterations_exact;
+ 
+    /** Register pressure a loop can be under before nir_opt_gcm stops moving
+     * instructions out of it for free.
+diff --git a/src/freedreno/ir3/ir3_compiler.c b/src/freedreno/ir3/ir3_compiler.c
+index b0a0be9..a979c95 100644
+--- a/src/freedreno/ir3/ir3_compiler.c
++++ b/src/freedreno/ir3/ir3_compiler.c
+@@ -7,6 +7,7 @@
+  */
+ 
+ #include "util/u_call_once.h"
++#include "util/u_debug.h"
+ #include "util/ralloc.h"
+ 
+ #include "freedreno_dev_info.h"
+@@ -448,6 +449,11 @@ ir3_compiler_create(struct fd_device *dev, const struct fd_dev_id *dev_id,
+    if (dev_info->props.has_mad32_bf16)
+       compiler->nir_options.has_bffmad_mixed_ir3 = true;
+ 
++   /* Qualcomm's compiler fully unrolls a 64 iteration loop on a830. */
++   if (compiler->gen >= 8)
++      compiler->nir_options.max_unroll_iterations_exact =
++         debug_get_num_option("IR3_UNROLL", 64);
++
+    if (compiler->gen >= 5) {
+       /* keep in sync with vk_properties */
+       compiler->nir_options.max_workgroup_count[0] =
+-- 
+2.43.0
+

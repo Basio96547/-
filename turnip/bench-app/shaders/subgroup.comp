@@ -1,0 +1,9 @@
+#version 450
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+layout(local_size_x = 128) in;
+layout(set = 0, binding = 0) buffer Out { uint v[]; };
+void main() {
+   uint s = subgroupAdd(gl_LocalInvocationID.x + 1u);
+   v[gl_LocalInvocationID.x] = subgroupElect() ? s : 0u;
+}

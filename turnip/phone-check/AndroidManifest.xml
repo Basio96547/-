@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- isGame: the game-mode test changes this app's own resolution, never another game's. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.phonecheck" android:versionCode="7" android:versionName="2.4">
+    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
+    <application android:label="فحص الافتراضات" android:extractNativeLibs="true" android:isGame="true"
+        android:supportsRtl="true" android:theme="@android:style/Theme.DeviceDefault">
+        <meta-data android:name="moe.shizuku.client.V3_SUPPORT" android:value="true" />
+        <!-- Lets Android give this app the phone's prerelease driver package when asked to. -->
+        <meta-data android:name="com.android.graphics.developerdriver.enable" android:value="true" />
+        <activity android:name=".MainActivity" android:exported="true"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".LauncherActivity" android:exported="true" android:label="مشغّل الألعاب" android:icon="@drawable/play"
+            android:taskAffinity="com.phonecheck.launcher" android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- Its own process: Android applies a new resolution or driver only when a process starts.
+             See-through, so MainActivity stays visible and is not frozen while it waits. -->
+        <activity android:name=".ProbeActivity" android:exported="false" android:process=":probe"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:screenOrientation="portrait" />
+        <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="com.phonecheck.shizuku"
+            android:exported="true" android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+    </application>
+</manifest>

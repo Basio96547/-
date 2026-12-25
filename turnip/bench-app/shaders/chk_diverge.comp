@@ -1,0 +1,12 @@
+#version 450
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0) buffer Out { uint v[]; };
+// Every invocation leaves the loop at a different time.
+void main() {
+   uint i = gl_GlobalInvocationID.x, n = i + 1u, steps = 0u;
+   while (n != 1u && steps < 1000u) {
+      n = (n & 1u) != 0u ? 3u * n + 1u : n >> 1;
+      steps++;
+   }
+   v[i] = steps;
+}

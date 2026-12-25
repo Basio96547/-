@@ -177,20 +177,54 @@ test('heterogeneous scheduler boosts FPS when physics runs on CPU vs legacy GPU 
   assert.ok(envAllCore.includes('CPU_PHYSICS_AFFINITY="0xFF"'));
 });
 
-test('Android APK project exporter emits valid Gradle/Kotlin/Manifest/GitHub Actions files', async () => {
-  const { APK_PACKAGE_ID, generateApkProjectFiles } = await import('./apkExport');
-  const files = generateApkProjectFiles(DEFAULT_STOCK_PROFILE, []);
+test('Android project exporter adds generated driver files to the real sources', async () => {
+  const { generateApkProjectFiles } = await import('./apkExport');
+  const files = generateApkProjectFiles(DEFAULT_STOCK_PROFILE, [], {
+    'app/src/main/AndroidManifest.xml': '<manifest/>',
+    'README-APK-AR.txt': 'stale copy from the repository',
+  });
   const names = files.map((f) => f.filename);
+  assert.equal(new Set(names).size, names.length);
   assert.ok(names.includes('app/src/main/AndroidManifest.xml'));
-  assert.ok(names.includes('app/src/main/java/com/adrenoforge/elite/MainActivity.kt'));
-  assert.ok(names.includes('app/build.gradle.kts'));
-  assert.ok(names.includes('.github/workflows/build-apk.yml'));
-  assert.ok(names.includes('build-apk.sh'));
   assert.ok(names.includes('app/src/main/assets/driver/turnip-8elite.env.sh'));
 
-  const kt = files.find((f) => f.filename.endsWith('MainActivity.kt'))!.content;
-  assert.ok(kt.includes(APK_PACKAGE_ID));
-  assert.ok(kt.includes('0xFF'));
+  const readme = files.find((f) => f.filename === 'README-APK-AR.txt')!.content;
+  assert.ok(!readme.includes('stale copy'));
+  const workflow = files.find((f) => f.filename === '.github/workflows/build-apk.yml')!.content;
+  assert.ok(workflow.includes('libadrenoforge_cli.so'));
+  assert.ok(workflow.includes('${{ steps.ndk.outputs.ndk-path }}'));
+});
+
+test('emulator presets survive the CLI config override', async (t) => {
+  const { existsSync, mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { execFileSync } = await import('node:child_process');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const cli = path.resolve('native/build/linux/adrenoforge_cli');
+  if (!existsSync(cli)) return t.skip('run native/build-so-linux.sh first');
+
+  const { APP_TARGETS } = await import('../data/appTargets');
+  const { DEFAULT_TUNABLE_CONFIG } = await import('../types/api');
+  const { sanitizeConfigText } = await import('../shared/cli');
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'af-test-'));
+  try {
+    for (const target of APP_TARGETS) {
+      const patch = target.settings(DEFAULT_TUNABLE_CONFIG);
+      const conf = path.join(dir, 'a.conf');
+      writeFileSync(conf, sanitizeConfigText({ ...DEFAULT_TUNABLE_CONFIG, ...patch }).conf);
+      const run = (args: string[]) => execFileSync(cli, args, { encoding: 'utf8' });
+      const maxLine = /echo (\d+)000000 > "\$KGSL\/max_freq"/;
+      const combined = maxLine.exec(run(['--app', target.id, '--config', conf, '--tune-script']))![1];
+      assert.equal(Number(combined), patch.max_clk, target.id);
+      // A preset must not ask for less than the C profile applies on its own.
+      if (target.id !== 'generic') {
+        const alone = maxLine.exec(run(['--app', target.id, '--tune-script']))![1];
+        assert.equal(Number(alone), patch.max_clk, target.id);
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('binary PFS0 NSP header parser extracts entries, Title ID, and builds unified Turnip driver', async () => {

@@ -1,0 +1,32 @@
+From 5ce837f03ce2d826efc7cd4026179b2ddaee8b2b Mon Sep 17 00:00:00 2001
+From: local build <build@localhost>
+Date: Wed, 23 Dec 2026 04:49:50 +0000
+Subject: [PATCH] freedreno/a830: don't use scalar predicates
+
+On an Adreno 830 (KGSL, chip 0x44050001) a 256-iteration compute loop took
+19.26 ms with uniform predicates and 6.29 ms with them disabled through
+FD_DEV_FEATURES=has_scalar_predicates=0, with matching results. Without the
+feature the compiler takes the path that a6xx parts with a scalar ALU use.
+---
+ src/freedreno/common/freedreno_devices.py | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index 26b90e4..24b8d56 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -1595,7 +1595,10 @@ add_gpus([
+     ], A6xxGPUInfo(
+         CHIP.A8XX,
+         [a7xx_base, a7xx_gen3, a8xx_base, a8xx_gen1, a8xx_vpc_cache_lg,
+-         GPUProps(QCTDD11454083 = True)],
++         GPUProps(QCTDD11454083 = True,
++                  # Branching on a predicate written by the scalar ALU makes
++                  # loops several times slower on this GPU.
++                  has_scalar_predicates = False)],
+         gmem_size = 12 * 1024 * 1024,
+         num_ccu = 6,
+         num_slices = 3,
+-- 
+2.43.0
+

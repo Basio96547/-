@@ -8,6 +8,7 @@ import {
   DEFAULT_TUNABLE_CONFIG,
   triggerBytesDownload,
 } from './types/api';
+import { apiRequest } from './utils/apiClient';
 import type {
   ArtifactItem,
   ConsoleSection,
@@ -16,19 +17,11 @@ import type {
   TunableConfig,
 } from './types/api';
 import { generateApkProjectFiles } from './utils/apkExport';
+import { base64ToBytes, nativeBridge } from './utils/native';
 import { buildZipBytes } from './utils/driverExport';
+import { parseNspHeader } from './utils/nspParser';
 import type { NspLibraryItem } from './utils/nspParser';
-
-declare global {
-  interface Window {
-    AdrenoNative?: {
-      getCpuCoreCount?: () => number;
-      getActiveConfigSummary?: () => string;
-      getDeviceSpecsJson?: () => string;
-      getLiveThermalC?: () => number;
-    };
-  }
-}
+import { collectProjectSources } from './utils/projectSources';
 
 const NAV_ITEMS: { id: ConsoleSection; label: string }[] = [
   { id: 'device', label: 'العتاد' },
@@ -80,14 +73,11 @@ export default function App() {
     setLoading(true);
     setApiError(null);
     try {
-      const res = await fetch('/api/plan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(cfg),
-        signal: controller.signal,
-      });
-      const data = (await res.json()) as PlanResponse;
-      if (!res.ok || !data.ok) throw new Error('تعذر تشغيل أداة adrenoforge_cli');
+      const res = await apiRequest('POST', '/api/plan', cfg, controller.signal);
+      const data = res.data as PlanResponse & { error?: string };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || 'تعذر تشغيل أداة adrenoforge_cli');
+      }
       setPlan(data);
       lastPlanKeyRef.current = JSON.stringify(cfg);
     } catch (err) {
@@ -103,9 +93,9 @@ export default function App() {
 
   const fetchProbe = useCallback(async () => {
     try {
-      const res = await fetch('/api/probe');
+      const res = await apiRequest('GET', '/api/probe');
       if (res.ok) {
-        setProbe((await res.json()) as FieldsResponse);
+        setProbe(res.data as FieldsResponse);
         probeLoadedRef.current = true;
       }
     } catch {
@@ -115,10 +105,9 @@ export default function App() {
 
   const fetchArtifacts = useCallback(async () => {
     try {
-      const res = await fetch('/api/artifacts');
+      const res = await apiRequest('GET', '/api/artifacts');
       if (res.ok) {
-        const d = await res.json();
-        setArtifacts(d.items ?? []);
+        setArtifacts(res.data.items ?? []);
         artifactsLoadedRef.current = true;
       }
     } catch {
@@ -128,14 +117,37 @@ export default function App() {
 
   // Read Android WebView bridge once if present (zero background work)
   useEffect(() => {
-    if (window.AdrenoNative?.getDeviceSpecsJson) {
+    const bridge = nativeBridge();
+    if (bridge) {
       try {
-        setNativeSpecs(window.AdrenoNative.getDeviceSpecsJson());
+        setNativeSpecs(bridge.getDeviceSpecsJson());
       } catch {
         setNativeSpecs(null);
       }
     }
   }, []);
+
+  // .nsp files opened from a file manager arrive through the Android bridge.
+  useEffect(() => {
+    const takeOpenedFiles = () => {
+      const bridge = nativeBridge();
+      if (!bridge) return;
+      for (let raw = bridge.takePendingNsp(); raw; raw = bridge.takePendingNsp()) {
+        try {
+          const file = JSON.parse(raw) as { name: string; size: number; headerBase64: string };
+          const header = base64ToBytes(file.headerBase64);
+          const game = parseNspHeader(header.buffer as ArrayBuffer, file.name, file.size);
+          setNspGames((prev) => [...prev.filter((g) => g.id !== game.id), game]);
+          setSection('apps');
+        } catch {
+          showToast('تعذرت قراءة ترويسة ملف NSP.');
+        }
+      }
+    };
+    takeOpenedFiles();
+    window.addEventListener('adreno-nsp', takeOpenedFiles);
+    return () => window.removeEventListener('adreno-nsp', takeOpenedFiles);
+  }, [showToast]);
 
   // Strictly on-demand data loading: fetch only what the active section actually needs
   useEffect(() => {
@@ -161,7 +173,14 @@ export default function App() {
     setConfig((prev) => ({ ...prev, ...patch }));
   }, []);
 
-  const handleQuickExportApk = () => {
+  const handleExportProject = async () => {
+    let sources: Record<string, string>;
+    try {
+      sources = await collectProjectSources();
+    } catch (err) {
+      showToast((err as Error).message);
+      return;
+    }
     const files = generateApkProjectFiles(
       {
         ...DEFAULT_STOCK_PROFILE,
@@ -175,11 +194,15 @@ export default function App() {
             ? 'air_fan'
             : 'passive',
       },
-      nspGames
+      nspGames,
+      sources
     );
     const bytes = buildZipBytes(files.map((f) => ({ name: f.filename, content: f.content })));
-    triggerBytesDownload('AdrenoForge8E-APK-Project.zip', bytes);
-    showToast('تم تجهيز وتحميل حزمة مشروع Android APK.');
+    showToast(
+      triggerBytesDownload('AdrenoForge8E-APK-Project.zip', bytes)
+        ? 'تم حفظ مشروع Android في AdrenoForge8E-APK-Project.zip.'
+        : 'تعذر حفظ حزمة المشروع.'
+    );
   };
 
   return (
@@ -218,10 +241,10 @@ export default function App() {
 
           <button
             type="button"
-            onClick={handleQuickExportApk}
+            onClick={handleExportProject}
             className="order-2 sm:order-3 px-3.5 sm:px-4 py-1.5 sm:py-2 text-xs font-medium rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            تصدير APK
+            تصدير المشروع
           </button>
         </div>
       </header>
@@ -266,7 +289,8 @@ export default function App() {
             plan={plan}
             artifacts={artifacts}
             nspGames={nspGames}
-            onExportApk={() => showToast('تم تحميل حزمة AdrenoForge8E-APK-Project.zip.')}
+            onExportApk={handleExportProject}
+            onToast={showToast}
           />
         )}
       </main>

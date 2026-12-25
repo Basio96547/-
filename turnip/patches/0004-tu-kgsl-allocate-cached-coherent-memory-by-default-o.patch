@@ -1,0 +1,39 @@
+From 81b02e90dcf9987abf5feb6f3d424db5cba1ab49 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 07:25:36 +0000
+Subject: [PATCH] tu/kgsl: allocate cached-coherent memory by default on A8XX
+
+Every buffer Turnip allocated was write-combined, while Qualcomm's driver maps
+all of its buffers cached and IO-coherent. Measured on an a830 (ms, before ->
+after, Qualcomm in brackets): recording 20000 draws 2.89 -> 0.82 (1.70), 32
+textured passes 77.4 -> 62.7 (62.0), 64 passes 6.17 -> 4.93 (4.27), textures
+9.91 -> 8.67 (9.33). TU_KGSL_CACHED=false restores the old behaviour.
+---
+ src/freedreno/vulkan/tu_device.cc | 11 ++++++++++-
+ 1 file changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index d735338..275117d 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -1812,7 +1812,16 @@ tu_physical_device_init(struct tu_physical_device *device,
+          VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+          VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+ 
+-      if (instance->drirc.misc.override_uncached_as_cache_coherent) {
++      /* On a830 with KGSL the GPU reads write-combined memory more slowly than
++       * cached-coherent memory, and recording into it costs the CPU several
++       * times more. Qualcomm's driver maps all of its buffers this way.
++       */
++      const bool prefer_cached =
++         info.chip >= 8 && is_kgsl(instance) &&
++         debug_get_bool_option("TU_KGSL_CACHED", true);
++
++      if (instance->drirc.misc.override_uncached_as_cache_coherent ||
++          prefer_cached) {
+           /* Retain this memory type index to override later. */
+           device->preferred_uncached_as_cached_index = device->memory.type_count;
+       }
+-- 
+2.43.0
+

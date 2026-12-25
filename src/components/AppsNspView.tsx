@@ -8,6 +8,7 @@ import {
   parseNspHeader,
 } from '../utils/nspParser';
 import type { NspLibraryItem } from '../utils/nspParser';
+import { APP_TARGETS } from '../data/appTargets';
 import { DEFAULT_STOCK_PROFILE } from '../data/presets';
 
 interface AppsNspViewProps {
@@ -17,13 +18,6 @@ interface AppsNspViewProps {
   nspGames: NspLibraryItem[];
   onNspGamesChange: (games: NspLibraryItem[]) => void;
 }
-
-const APP_TARGETS = [
-  { id: 'org.eden.emulator', title: 'Eden / Yuzu / Sudachi', desc: 'ASTC + unaligned_store + 60Hz' },
-  { id: 'com.winlator.cmod', title: 'Winlator / Box64 / GameHub', desc: 'forcecbuf + GPL + Robustness2' },
-  { id: 'org.ppsspp.ppsspp', title: 'Dolphin / PPSSPP / NetherSX2', desc: '820MHz + 6.0W + 120Hz' },
-  { id: 'generic', title: 'ملف عام متوازن', desc: 'ضبط قياسي لجميع الألعاب' },
-];
 
 export function AppsNspView({
   config,
@@ -81,7 +75,7 @@ export function AppsNspView({
       </section>
 
       <section className="space-y-3">
-        <h2 className="text-base font-semibold text-[#F1F5F9]">اختر محاكياً لمعاينة ملفه التلقائي</h2>
+        <h2 className="text-base font-semibold text-[#F1F5F9]">اختر محاكياً لتطبيق ملفه على الإعدادات</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {APP_TARGETS.map((item) => {
             const active = config.app === item.id;
@@ -89,7 +83,7 @@ export function AppsNspView({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => onChange({ app: item.id })}
+                onClick={() => onChange({ app: item.id, ...item.settings(config) })}
                 className={`text-right rounded-xl border p-4 space-y-1.5 transition-colors cursor-pointer ${
                   active
                     ? 'border-[#3B82F6] bg-[#172554]/45'

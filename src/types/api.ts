@@ -1,3 +1,5 @@
+import { bytesToBase64, nativeBridge } from '../utils/native';
+
 export type ConsoleSection = 'device' | 'apps' | 'api' | 'export';
 
 export interface TunableConfig {
@@ -60,9 +62,10 @@ export interface FieldsResponse {
 export interface ArtifactItem {
   name: string;
   sizeBytes: number;
-  updatedAt: string;
-  description: string;
-  downloadUrl: string;
+  updatedAt?: string;
+  description?: string;
+  /** Absent on the Android app: the libraries are already installed. */
+  downloadUrl?: string;
 }
 
 export interface ArtifactsResponse {
@@ -91,23 +94,17 @@ export const DEFAULT_TUNABLE_CONFIG: TunableConfig = {
   app: 'generic',
 };
 
-export function triggerTextDownload(filename: string, content: string, mime = 'text/plain;charset=utf-8') {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-}
-
-export function triggerBytesDownload(filename: string, bytes: Uint8Array, mime = 'application/zip') {
+/** Returns false when the file could not be saved. */
+export function triggerBytesDownload(
+  filename: string,
+  bytes: Uint8Array,
+  mime = 'application/zip'
+): boolean {
+  const bridge = nativeBridge();
+  if (bridge) return bridge.saveFile(filename, bytesToBase64(bytes), mime);
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
-  const blob = new Blob([copy], { type: mime });
-  const url = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(new Blob([copy], { type: mime }));
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
@@ -115,4 +112,10 @@ export function triggerBytesDownload(filename: string, bytes: Uint8Array, mime =
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+  return true;
+}
+
+export function triggerTextDownload(filename: string, content: string): boolean {
+  // octet-stream keeps Android from appending ".txt" to .sh / .conf names.
+  return triggerBytesDownload(filename, new TextEncoder().encode(content), 'application/octet-stream');
 }

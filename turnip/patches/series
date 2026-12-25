@@ -1,0 +1,9 @@
+0001-freedreno-a830-don-t-use-scalar-predicates.patch
+0002-tu-autotune-tune-small-render-passes-on-A8XX-by-defa.patch
+0003-ir3-unroll-known-loops-of-up-to-64-iterations-on-A8X.patch
+0004-tu-kgsl-allocate-cached-coherent-memory-by-default-o.patch
+0005-freedreno-also-match-the-Adreno-830-KGSL-rev-0-chip-.patch
+0006-ir3-tu-survive-compute-shaders-that-ask-for-more-tha.patch
+0007-ir3-Sanitize-cube-map-directions-on-A8XX.patch
+0008-tu-kgsl-Fetch-A8XX-command-streams-through-a-virtual.patch
+0009-tu-back-off-instead-of-busy-spinning-in-query-result.patch

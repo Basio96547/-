@@ -122,3 +122,12 @@
 - حافظ على وضع `on_demand` في `vulkan_icd_shim.c` و `src/App.tsx` (بدون `constructor` ثقيل أو `setInterval`).
 - `build-android-apk.yml` يبني ملف APK تلقائياً عند كل push إلى `main`/`master`، و`build-native-so.yml` يبني ملفات `.so` وMesa Turnip.
 - أي مهمة مستقبلية: اقرأ هذا الملف أولاً (`AGENT_MEMORY.md`) وأضف له سطراً جديداً عند إكمالها.
+
+---
+
+## إصلاح تشغيل تطبيق Android (2026-12-23)
+- الواجهة تُحمَّل عبر `WebViewAssetLoader` (كانت تظهر فارغة من `file://`).
+- لا خادم داخل الهاتف: `src/utils/apiClient.ts` يشغّل `libadrenoforge_cli.so` عبر جسر `MainActivity`، ومنطق التحليل مشترك مع `server.ts` في `src/shared/cli.ts`.
+- الحفظ في مجلد التنزيلات عبر `MediaStore`، وملفات `.nsp` المفتوحة من مدير الملفات تُقرأ.
+- «تصدير المشروع» يضم مصادر `android/` و `native/` الفعلية والواجهة المبنية (`src/utils/projectSources.ts`).
+- لم يُجرَّب بعد على هاتف. التطبيق لا يغيّر تعريف GPU للنظام أو للمحاكيات.
